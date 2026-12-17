@@ -1,0 +1,34 @@
+{
+  "name": "agent-sdlc-template",
+  "private": true,
+  "description": "A new project run by a team of Claude Code agents across the whole life cycle. Rename this package for your project.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22.13 <23"
+  },
+  "scripts": {
+    "test": "pnpm -r --workspace-concurrency=1 --if-present test && pnpm test:scripts",
+    "test:scripts": "tsx --test scripts/*.test.ts",
+    "agents:dashboard": "tsx scripts/agent-dashboard/server.ts",
+    "build": "pnpm -r --if-present build",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "tsc -p tsconfig.json && pnpm -r --if-present typecheck",
+    "test:e2e": "tsx e2e/run.ts",
+    "test:e2e:latest": "tsx e2e/latest.ts",
+    "test:e2e:install": "pnpm exec playwright install chromium"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@playwright/test": "1.65.2",
+    "@types/node": "^22.19.0",
+    "eslint": "^9.39.0",
+    "globals": "^17.15.0",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "~6.0.0",
+    "typescript-eslint": "^8.74.0"
+  }
+}

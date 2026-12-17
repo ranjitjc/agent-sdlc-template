@@ -1,0 +1,76 @@
+# Agent dashboard
+
+> Part of the [README](../../README.md). A local page that shows what the agent team is doing: each agent's status and progress, a timeline of where every agent is, and each agent's log as it happens.
+
+## Contents
+
+- [Run it](#run-it)
+- [What the page shows](#what-the-page-shows)
+- [How it works](#how-it-works)
+- [What the log keeps, and what it doesn't](#what-the-log-keeps-and-what-it-doesnt)
+- [Turning it off](#turning-it-off)
+- [Limits](#limits)
+
+## Run it
+
+1. Start the dashboard from the repo root and leave it running:
+
+   ```sh
+   pnpm agents:dashboard
+   ```
+
+   Open http://localhost:4317. Use `--port 5000` for another port.
+
+2. In a second terminal, run the agents as usual, for example `claude --agent chief-of-staff` (see [The agent team](agents.md)). Accept the workspace trust dialog: Claude Code runs a project's hooks only in a trusted folder.
+
+The page updates as the agents work. There's nothing to refresh.
+
+To see the page before any agent has run, replay a made-up run (a small "password reset" feature going through every phase, about two minutes long):
+
+```sh
+pnpm agents:dashboard --demo
+```
+
+## What the page shows
+
+**Top bar.** The session you're looking at (the newest by default; older sessions and "All sessions" are in the menu), whether agents are running, how long the session has been going, how many agents took part, their tokens, and overall progress.
+
+**Overview** (`esc` from anywhere):
+
+- **Plan.** The Chief of Staff's plan, as it keeps it with its to-do list: each step done, in progress or still to do, and a progress bar. Without a plan, progress counts the agents that have finished.
+- **Timeline.** One lane per agent that ran, over time. A bar is one run of the agent, from start to finish (outlined green while it's running). Each tick is a tool call, coloured by kind: blue for reading or searching, orange for writing or editing, green for running a command, grey for anything else. A red × is a failed call. A solid line shows one agent starting another, and a dashed line shows it reporting back. Hover anywhere to see what every agent was doing at that moment; click a lane to open that agent's log.
+- **Agents.** One card per agent that ran: its status, what it was asked to do, a progress bar (from its own to-do list if it keeps one), tool calls, failed calls, files changed, time active, and what it's doing right now or how it finished. Agents in `.claude/agents/` that haven't run yet are listed under the cards.
+
+**Agent view** (pick an agent in the sidebar, a card or a lane):
+
+- Its status, model, phase and role, and totals: runs, tool calls, failed calls, files changed, tokens, time active and progress.
+- Its plan, if it keeps one.
+- Each run: when it started, how long it took, what it was asked to do and by whom, and the start of its closing message.
+- Its **log**: every tool call with how long it took and whether it failed, and every start, finish and prompt. New lines appear as they happen; untick "follow new lines" to stop it scrolling. Type in the filter to find a file, a command or `failed`.
+
+**Statuses.** _running_ (green, pulsing), _waiting for your permission_ (yellow: Claude Code is asking you something), _no activity for …_ (orange: running, but nothing logged for 5 minutes), _done_ or _turn ended_ (grey), _stopped_ (the session ended while it ran), _stopped on an error_ (red: an API error ended the turn), and _not used yet_.
+
+## How it works
+
+- **The hook.** `.claude/settings.json` runs `.claude/hooks/activity-log.mjs` on every agent's events: a session's start and end, each request you send (not its text), each subagent's start and finish, each tool call before and after it runs, failed tool calls, permission prompts and the end of each turn. Hooks in the project settings run in the main session and inside every subagent, so all agents are covered without changing their files. The hook runs in the background (`"async": true`), so it never slows an agent down, and it always exits 0, so it can never block one. Event names and fields are from Claude Code's [hooks reference](https://code.claude.com/docs/en/hooks).
+- **The log.** One JSON line per event in `.claude/logs/activity.jsonl`. The folder is gitignored. Past 20 MB the file is renamed to `activity-<time>.jsonl` and a new one is started; delete old ones whenever you like.
+- **The page.** `scripts/agent-dashboard/server.ts` serves the page in `scripts/agent-dashboard/public/`, reads the agent list from `.claude/agents/*.md`, and streams the log to the page as it grows. It listens on `127.0.0.1` only. `public/model.js` turns the log into what the page shows; `pnpm test:scripts` tests it, the hook and the server (`scripts/agent-dashboard.test.ts`).
+- **Tokens** are counted from each agent's transcript when it finishes, so a running agent shows `–` until then.
+- **Which agent is which.** Inside a subagent, Claude Code gives the hook the agent's name (`agent_type`) and run id (`agent_id`). The main session is named after the agent you started it with (`claude --agent chief-of-staff`), or `main` for a plain session. A subagent is linked to the agent that started it by matching the Agent tool call to the next start of that agent type.
+
+## What the log keeps, and what it doesn't
+
+It keeps: the time, the session and agent, the tool and a one-line summary of the call (a file path relative to the repo, the first 240 characters of a command, a search pattern, a web address without its query), how long the call took, the first line of an error, the steps of a to-do list, and the first 400 characters of an agent's closing message.
+
+It never keeps: your requests, an agent's brief, file contents, tool output or environment variables. Anything in a command that looks like a secret (`TOKEN=…`, `password: …`, `Bearer …`, GitHub, Slack, AWS and API keys) is replaced with `***` before it's written. This is a best effort, not a guarantee, which is one more reason the log stays out of git.
+
+## Turning it off
+
+- For one session: `AGENT_ACTIVITY_LOG=off claude --agent chief-of-staff`.
+- For good on your computer: add `"disableAllHooks": true` to `.claude/settings.local.json`. That also turns off the agents' guard hooks, so prefer the first option.
+
+## Limits
+
+- The dashboard shows what the hooks report. A step that runs no tool (an agent thinking) shows as the agent running with no new tick.
+- An agent that's still running when Claude Code is closed shows as _stopped_ once the session-end event arrives; if Claude Code is killed, it shows _no activity for …_ instead.
+- It's a local developer tool, not part of the product, so it has its own small theme instead of the product's design-system tokens. Its chart colours were chosen to stay apart for colour-blind readers, and every colour also has a label, a shape or a legend.

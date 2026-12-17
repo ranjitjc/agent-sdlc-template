@@ -1,0 +1,33 @@
+# Weekly look for security advisories and outdated packages (the Operate phase).
+# It only reports: it opens no pull requests or issues and changes nothing. A high or
+# critical advisory fails the run, so it shows up in the repository's Actions tab;
+# the operations agent turns the findings into a report with owners.
+name: Dependency scan
+
+on:
+  schedule:
+    - cron: '0 13 * * 1' # Mondays, 13:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Outdated packages (report only)
+        run: pnpm outdated -r || true
+
+      - name: Security advisories (fails on high or critical)
+        run: pnpm audit --audit-level high

@@ -1,0 +1,373 @@
+// Tests for the agent dashboard: the activity-log hook in .claude/hooks/, the model that
+// turns the log into agent states, and the local server (docs/guides/agent-dashboard.md).
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import {
+  appendFileSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+  existsSync,
+  mkdirSync,
+} from 'node:fs';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
+import { describe, it } from 'node:test';
+
+import {
+  redact,
+  summarizeTool,
+  toRecord,
+  transcriptTokens,
+} from '../.claude/hooks/activity-log.mjs';
+import { demoRecords } from './agent-dashboard/demo.ts';
+import {
+  activityAt,
+  buildState,
+  clock,
+  parseLog,
+  sessionsOf,
+  tokens,
+} from './agent-dashboard/public/model.js';
+import {
+  createDashboardServer,
+  follow,
+  parseAgentFile,
+  projectName,
+  readAgents,
+} from './agent-dashboard/server.ts';
+
+const root = resolve(import.meta.dirname, '..');
+const hook = resolve(root, '.claude/hooks/activity-log.mjs');
+const temp = () => mkdtempSync(join(tmpdir(), 'agent-dashboard-'));
+
+function runHook(projectDir: string, input: unknown, env: Record<string, string> = {}) {
+  return spawnSync(process.execPath, [hook], {
+    input: typeof input === 'string' ? input : JSON.stringify(input),
+    env: { ...process.env, CLAUDE_PROJECT_DIR: projectDir, ...env },
+    encoding: 'utf8',
+  });
+}
+
+describe('activity-log hook', () => {
+  it('appends one line per event and always exits 0', () => {
+    const dir = temp();
+    const pre = {
+      hook_event_name: 'PreToolUse',
+      session_id: 's1',
+      agent_id: 'a1',
+      agent_type: 'qa',
+      tool_name: 'Write',
+      tool_use_id: 'toolu_1',
+      tool_input: { file_path: join(dir, 'docs/qa/x/review.md'), content: 'SECRET CONTENT' },
+    };
+    assert.equal(runHook(dir, pre).status, 0);
+    assert.equal(
+      runHook(dir, { ...pre, hook_event_name: 'PostToolUse', duration_ms: 12 }).status,
+      0,
+    );
+    const lines = readFileSync(join(dir, '.claude/logs/activity.jsonl'), 'utf8').trim().split('\n');
+    assert.equal(lines.length, 2);
+    const first = JSON.parse(lines[0]!);
+    assert.equal(first.agent, 'qa');
+    assert.equal(first.agentId, 'a1');
+    assert.equal(first.kind, 'edit');
+    assert.equal(first.summary, 'docs/qa/x/review.md', 'paths are kept relative to the project');
+    assert.ok(!lines.join('').includes('SECRET CONTENT'), 'file contents are never logged');
+    assert.equal(JSON.parse(lines[1]!).ms, 12);
+  });
+
+  it('exits 0 and writes nothing for bad input, unknown events, or when turned off', () => {
+    const dir = temp();
+    assert.equal(runHook(dir, 'not json').status, 0);
+    assert.equal(runHook(dir, { hook_event_name: 'ConfigChange' }).status, 0);
+    assert.equal(
+      runHook(
+        dir,
+        { hook_event_name: 'SubagentStart', agent_type: 'ux' },
+        { AGENT_ACTIVITY_LOG: 'off' },
+      ).status,
+      0,
+    );
+    assert.equal(existsSync(join(dir, '.claude/logs/activity.jsonl')), false);
+  });
+
+  it('never keeps the prompt, and masks secrets in commands', () => {
+    const prompt = toRecord(
+      { hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 'my password is hunter2' },
+      '/p',
+    );
+    assert.ok(!JSON.stringify(prompt).includes('hunter2'));
+    const bash = summarizeTool(
+      'Bash',
+      {
+        command:
+          'API_KEY=abc123 curl -H "Authorization: Bearer abcdefghijkl" https://x && echo ghp_aaaaaaaaaaaaaaaaaaaaaaaa',
+      },
+      '/p',
+    );
+    assert.ok(bash);
+    assert.ok(!bash.includes('abc123'), bash);
+    assert.ok(!bash.includes('abcdefghijkl'), bash);
+    assert.ok(!bash.includes('ghp_aaaa'), bash);
+    assert.equal(redact('DB_PASSWORD="p4ss word"'), 'DB_PASSWORD=***');
+    assert.equal(redact('pnpm test'), 'pnpm test');
+  });
+
+  it('keeps only the URL without its query, and only the plan text from TodoWrite', () => {
+    assert.equal(
+      summarizeTool('WebFetch', { url: 'https://example.com/a?token=x#y' }, '/p'),
+      'https://example.com/a',
+    );
+    const rec = toRecord(
+      {
+        hook_event_name: 'PostToolUse',
+        session_id: 's',
+        tool_name: 'TodoWrite',
+        tool_input: { todos: [{ content: 'Write the ADR', status: 'in_progress', id: '1' }] },
+      },
+      '/p',
+    );
+    assert.deepEqual(rec?.todos, [{ text: 'Write the ADR', status: 'in_progress' }]);
+  });
+
+  it('notes which agent a subagent call starts, and a closing excerpt and tokens at the finish', () => {
+    const pre = toRecord(
+      {
+        hook_event_name: 'PreToolUse',
+        session_id: 's',
+        tool_name: 'Agent',
+        tool_input: { subagent_type: 'ux', description: 'Map the flow', prompt: 'long brief' },
+      },
+      '/p',
+    );
+    assert.equal(pre?.child, 'ux');
+    assert.equal(pre?.summary, 'ux: Map the flow');
+    assert.ok(!JSON.stringify(pre).includes('long brief'), 'the brief itself is not kept');
+
+    const dir = temp();
+    const transcript = join(dir, 't.jsonl');
+    const usage = { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 100 };
+    writeFileSync(
+      transcript,
+      [
+        JSON.stringify({ type: 'assistant', message: { id: 'm1', usage } }),
+        JSON.stringify({ type: 'assistant', message: { id: 'm1', usage } }), // same message twice
+        JSON.stringify({ type: 'assistant', message: { id: 'm2', usage } }),
+        '{"partial": ',
+      ].join('\n'),
+    );
+    assert.equal(transcriptTokens(transcript), 230);
+    const stop = toRecord(
+      {
+        hook_event_name: 'SubagentStop',
+        session_id: 's',
+        agent_id: 'a',
+        agent_type: 'ux',
+        agent_transcript_path: transcript,
+        last_assistant_message: 'Done.\nAll good.',
+      },
+      '/p',
+    );
+    assert.equal(stop?.tokens, 230);
+    assert.equal(stop?.message, 'Done. All good.');
+  });
+});
+
+describe('dashboard model', () => {
+  const start = Date.parse('2026-12-17T10:00:00Z');
+  const demo = demoRecords(start) as Parameters<typeof buildState>[0];
+  const end = Date.parse(demo.at(-1)!.ts);
+
+  it('shows every agent as done at the end of the demo run, with its counts', () => {
+    const state = buildState(demo, [{ name: 'operations' }], { now: end + 1000 });
+    assert.equal(state.running, false);
+    const qa = state.agents.find((a) => a.name === 'qa')!;
+    assert.equal(qa.status, 'done');
+    assert.equal(qa.calls, 5);
+    assert.equal(qa.failed, 1);
+    assert.equal(qa.files.size, 2);
+    assert.equal(qa.tokens, 690_000);
+    const ui = state.agents.find((a) => a.name === 'ui')!;
+    assert.equal(ui.runs.length, 2, 'ui ran twice: the screens, then the QA fix');
+    assert.equal(ui.runs[1]!.parent, 'chief-of-staff');
+    assert.equal(state.agents.find((a) => a.name === 'operations')!.status, 'idle');
+    assert.deepEqual(state.progress, { done: 10, total: 10, of: 'steps' });
+    assert.equal(state.planner, 'chief-of-staff');
+  });
+
+  it('links each agent to the agent that started it, and back', () => {
+    const state = buildState(demo, [], { now: end });
+    const spawns = state.links.filter((l) => l.type === 'spawn');
+    const returns = state.links.filter((l) => l.type === 'return');
+    assert.equal(spawns.length, 11);
+    assert.equal(returns.length, 11);
+    assert.ok(spawns.every((l) => l.from === 'chief-of-staff' && l.t1 >= l.t0));
+  });
+
+  it('shows agents running, side by side, part way through', () => {
+    const now = start + 750 * 1000; // backend-build and test-author both at work
+    const state = buildState(
+      demo.filter((r) => Date.parse(r.ts) <= now),
+      [],
+      { now },
+    );
+    assert.equal(state.running, true);
+    const running = state.agents
+      .filter((a) => a.status === 'running')
+      .map((a) => a.name)
+      .sort();
+    assert.deepEqual(running, ['backend-build', 'chief-of-staff', 'test-author']);
+    assert.ok(state.progress.done > 0 && state.progress.done < state.progress.total);
+    const rows = activityAt(state, now);
+    assert.ok(rows.find((r) => r.agent === 'backend-build')?.active);
+    assert.equal(rows.find((r) => r.agent === 'requirements')?.active, false);
+  });
+
+  it('marks an agent waiting at a permission prompt, quiet when nothing happens, and stopped when the session ends', () => {
+    const t = (s: number) => new Date(start + s * 1000).toISOString();
+    const base = [
+      { ts: t(0), event: 'UserPromptSubmit', session: 's' },
+      {
+        ts: t(1),
+        event: 'Notification',
+        session: 's',
+        kind: 'permission_prompt',
+        message: 'needs permission',
+      },
+    ];
+    assert.equal(buildState(base, [], { now: start + 2000 }).agents[0]!.status, 'waiting');
+    assert.equal(
+      buildState(base.slice(0, 1), [], { now: start + 10 * 60 * 1000 }).agents[0]!.status,
+      'quiet',
+    );
+    const sub = [
+      ...base.slice(0, 1),
+      { ts: t(2), event: 'SubagentStart', session: 's', agent: 'ux', agentId: 'x' },
+      { ts: t(3), event: 'SessionEnd', session: 's', reason: 'prompt_input_exit' },
+    ];
+    const state = buildState(sub, [], { now: start + 5000 });
+    assert.equal(state.agents.find((a) => a.name === 'ux')!.status, 'stopped');
+  });
+
+  it('ignores a SubagentStop with no matching start, and splits the log by session', () => {
+    const t = (s: number) => new Date(start + s * 1000).toISOString();
+    const records = [
+      { ts: t(0), event: 'SubagentStop', session: 'old', agent: 'ux', agentId: 'ghost' },
+      { ts: t(5), event: 'SubagentStart', session: 'new', agent: 'qa', agentId: 'q' },
+    ];
+    assert.deepEqual(
+      sessionsOf(records).map((s) => s.id),
+      ['new', 'old'],
+    );
+    const latest = buildState(records, [], { now: start + 6000 });
+    assert.equal(latest.session, 'new');
+    assert.deepEqual(
+      latest.agents.map((a) => a.name),
+      ['qa'],
+    );
+    const old = buildState(records, [], { now: start + 6000, session: 'old' });
+    assert.equal(old.agents.find((a) => a.name === 'ux')!.runs.length, 0);
+  });
+
+  it('parses the log, skipping partial lines, and formats times and tokens', () => {
+    assert.equal(parseLog('{"ts":"x","event":"Stop"}\n{"ts":\n\n').length, 1);
+    assert.equal(clock(65_000), '1:05');
+    assert.equal(clock(3_725_000), '1:02:05');
+    assert.equal(tokens(950), '950');
+    assert.equal(tokens(12_400), '12k');
+    assert.equal(tokens(1_320_000), '1.32M');
+  });
+});
+
+describe('dashboard server', () => {
+  it('reads each agent name, model and first sentence from .claude/agents', () => {
+    const agents = readAgents();
+    assert.ok(agents.length >= 15);
+    const qa = agents.find((a) => a.name === 'qa');
+    assert.equal(qa?.model, 'sonnet');
+    assert.equal(qa?.description, 'QA reviewer.');
+    assert.equal(parseAgentFile('no frontmatter', 'x.md'), undefined);
+  });
+
+  it('names the project from package.json, or from the folder without one', () => {
+    const dir = temp();
+    assert.equal(projectName(dir), basename(dir));
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'my-app' }));
+    assert.equal(projectName(dir), 'my-app');
+  });
+
+  it('follows the log as it grows, holds back a partial line, and notices a rotated file', () => {
+    const dir = temp();
+    const file = join(dir, 'log.jsonl');
+    const tail = follow(file);
+    assert.deepEqual(tail.read(), { lines: [], reset: false });
+    writeFileSync(file, 'a\nb\npar');
+    assert.deepEqual(tail.read(), { lines: ['a', 'b'], reset: false });
+    appendFileSync(file, 'tial\n');
+    assert.deepEqual(tail.read(), { lines: ['partial'], reset: false });
+    writeFileSync(file, 'new\n');
+    assert.deepEqual(tail.read(), { lines: ['new'], reset: true });
+  });
+
+  it('serves the page, the agents and the stream on localhost, and nothing else', async () => {
+    const dir = temp();
+    mkdirSync(join(dir, 'agents'));
+    writeFileSync(
+      join(dir, 'agents/ux.md'),
+      '---\nname: ux\nmodel: sonnet\ndescription: UX specialist. More.\n---\n',
+    );
+    const logFile = join(dir, 'activity.jsonl');
+    writeFileSync(
+      logFile,
+      `${JSON.stringify({ ts: new Date().toISOString(), event: 'SessionStart', session: 's' })}\n`,
+    );
+    const server = createDashboardServer({ logFile, agentsDir: join(dir, 'agents'), pollMs: 50 });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const page = await fetch(`${base}/`);
+      assert.equal(page.status, 200);
+      const html = await page.text();
+      assert.ok(html.includes(`<title>Agents · ${projectName()}</title>`));
+      assert.ok(!html.includes('{{project}}'));
+      assert.equal(
+        (await fetch(`${base}/model.js`)).headers.get('content-type'),
+        'text/javascript; charset=utf-8',
+      );
+      assert.equal((await fetch(`${base}/../package.json`)).status, 404);
+      assert.equal((await fetch(`${base}/server.ts`)).status, 404);
+      assert.equal((await fetch(`${base}/`, { method: 'POST' })).status, 405);
+      assert.deepEqual(await (await fetch(`${base}/api/agents`)).json(), [
+        {
+          name: 'ux',
+          model: 'sonnet',
+          description: 'UX specialist.',
+          file: '.claude/agents/ux.md',
+        },
+      ]);
+
+      const controller = new AbortController();
+      const res = await fetch(`${base}/api/stream`, { signal: controller.signal });
+      const reader = res.body!.getReader();
+      const decoder = new TextDecoder();
+      let text = '';
+      const readUntil = async (needle: string) => {
+        while (!text.includes(needle)) text += decoder.decode((await reader.read()).value);
+      };
+      await readUntil('event: reset');
+      await readUntil('SessionStart');
+      appendFileSync(
+        logFile,
+        `${JSON.stringify({ ts: new Date().toISOString(), event: 'Stop', session: 's' })}\n`,
+      );
+      await readUntil('event: append');
+      await readUntil('Stop');
+      controller.abort();
+    } finally {
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+  });
+});

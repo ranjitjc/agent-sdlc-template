@@ -1,0 +1,71 @@
+# Runs every check from docs/guides/testing.md ("The automated checks" and "The
+# end-to-end tests") on each pull request and on main, so a change is checked by a
+# machine before anyone merges it, not only by the agent that wrote it.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # Installs the pnpm version named in package.json "packageManager".
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      # The e2e steps run only once e2e/tests/ has specs, so a new project from the
+      # template passes CI before its first feature.
+      - name: Install Chromium
+        if: hashFiles('e2e/tests/**/*.spec.ts') != ''
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit and component tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+      # Add the project's own checks (for example design tokens) above this line.
+
+      - name: End-to-end tests
+        if: hashFiles('e2e/tests/**/*.spec.ts') != ''
+        run: pnpm test:e2e
+
+      # The run folder (summary, results and HTML report) is kept for 14 days.
+      - name: Keep the e2e run
+        if: always() && hashFiles('e2e/tests/**/*.spec.ts') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-runs
+          path: |
+            e2e/runs/
+            !e2e/runs/README.md
+          retention-days: 14
+          if-no-files-found: ignore
