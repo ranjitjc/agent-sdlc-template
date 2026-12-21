@@ -46,16 +46,16 @@ pnpm test:e2e:latest          # print the summary of the newest recorded run
 
 The QA agent ([`qa.md`](../../.claude/agents/qa.md)) reviews the work against the brief, the requirements, the feature's contract, the design system and WCAG 2.2 AA, and gives a verdict. It can write only in `tests/qa/` and `docs/qa/` (see the guard-hook note in [The agent team](agents.md#how-to-use-them)), so it can't change the work it reviews.
 
-**Start a review.** Either call it from a normal `claude` session in this repo, or ask the Chief of Staff, which routes each issue to its owner:
+**Start a review.** Either call it from a normal `claude` session in this repo, or ask the Orchestrator, which routes each issue to its owner:
 
 ```sh
 claude                              # then: "use the qa agent to review the sign-up code"
-claude --agent chief-of-staff       # then: "run QA on sign-up"
+claude --agent orchestrator       # then: "run QA on sign-up"
 ```
 
 **What to give it:** the brief (`docs/briefs/<feature>.md`), the requirements (`docs/requirements/<feature>/`), the contract (`docs/ux/<feature>/contract.md`, where there is one), the build notes (`docs/build/<feature>.md`) and the e2e history (`e2e/runs/README.md`), so it knows which rows are already checked. To check the running app, tell it the address (`QA_BASE_URL`).
 
-**What it returns.** One verdict (pass, pass with fixes, or fail) and an issues table: what is wrong, where (file and location), and which agent owns the fix. The review is saved in `docs/qa/<feature>/reviews/`. The Chief of Staff sends each issue back to its owner.
+**What it returns.** One verdict (pass, pass with fixes, or fail) and an issues table: what is wrong, where (file and location), and which agent owns the fix. The review is saved in `docs/qa/<feature>/reviews/`. The Orchestrator sends each issue back to its owner.
 
 **Checks only a person can do.** QA can't do these, so list them in each feature's QA review and tick them yourself before a release:
 

@@ -2,7 +2,7 @@
 
 This project is built by a team of Claude Code agents in `.claude/agents/`. `README.md` has the full detail; this file is what every session and agent needs first.
 
-> **New project from this template?** Fill in the two placeholders below (what the product is, and the app commands), set the Build agents' folders in `.claude/hooks/layout.json`, and record the stack as ADR 0001. The Chief of Staff asks about the stack first if you haven't.
+> **New project from this template?** Fill in the two placeholders below (what the product is, and the app commands), set the Build agents' folders in `.claude/hooks/layout.json`, and record the stack as ADR 0001. The Orchestrator asks about the stack first if you haven't.
 
 **What this is:** _one or two sentences on the product and who uses it._
 

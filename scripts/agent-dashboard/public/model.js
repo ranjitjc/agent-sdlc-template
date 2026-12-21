@@ -15,7 +15,7 @@
 export const PHASES = ['Coordinate', 'Define', 'Design', 'Develop', 'Verify', 'Release', 'Operate'];
 export const AGENT_PHASE = {
   main: 'Coordinate',
-  'chief-of-staff': 'Coordinate',
+  orchestrator: 'Coordinate',
   housekeeping: 'Coordinate',
   requirements: 'Define',
   ux: 'Design',

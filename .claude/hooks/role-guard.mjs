@@ -202,7 +202,7 @@ export function check(role, input, rootDir, branch) {
     if (BUILD_BLOCKED.some((re) => re.test(command))) {
       return (
         `the ${role} agent doesn't delete files, push, rewrite git history, use GitHub or publish. ` +
-        'Ask the Chief of Staff: deleting needs the user, and pushes and pull requests are Housekeeping\'s.'
+        'Ask the Orchestrator: deleting needs the user, and pushes and pull requests are Housekeeping\'s.'
       );
     }
     if (/\bgit\s+commit\b/.test(command) && (branch ?? currentBranch(root)) === 'main') {

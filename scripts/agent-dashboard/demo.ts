@@ -1,4 +1,4 @@
-// A made-up run of the agent team, for `pnpm agents:dashboard --demo`: the Chief of Staff
+// A made-up run of the agent team, for `pnpm agents:dashboard --demo`: the Orchestrator
 // plans a small feature and runs the specialists, some of them side by side, with a
 // failed check, a fix and a permission prompt along the way. The records have the same
 // shape as the ones .claude/hooks/activity-log.mjs writes. None of it is real work.
@@ -8,7 +8,7 @@ type Rec = Record<string, unknown> & { ts: string; event: string };
 type Step = [tool: string, summary: string, fail?: string];
 
 const SESSION = 'demo-session';
-const MAIN = 'chief-of-staff';
+const MAIN = 'orchestrator';
 
 const KIND: Record<string, string> = {
   Read: 'read',

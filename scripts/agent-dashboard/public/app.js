@@ -201,7 +201,7 @@ function renderOverview(/** @type {State} */ s, /** @type {number} */ now) {
   if (records.length === 0) {
     $('plan-panel').innerHTML = `<h2 class="panel-title">no activity yet</h2>
       <p class="empty">Nothing is in the activity log yet. Start Claude Code in this repo, for example
-      <code>claude --agent chief-of-staff</code>, and accept the workspace trust dialog. The hook in
+      <code>claude --agent orchestrator</code>, and accept the workspace trust dialog. The hook in
       <code>.claude/settings.json</code> writes every agent's start, tool calls and finish to
       <code>.claude/logs/activity.jsonl</code>, and this page shows them as they happen.
       To see the page with made-up data, run <code>pnpm agents:dashboard --demo</code>.</p>`;

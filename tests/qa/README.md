@@ -7,7 +7,7 @@ The QA agent writes and keeps these checks. They test the HTML designs in `docs/
 | Path | What it is | Who changes it |
 | --- | --- | --- |
 | `tests/qa/<feature>/*.spec.ts` | The checks for one feature, one spec per screen (for example `tests/qa/sign-up/form.spec.ts`). The feature name matches `docs/ux/<feature>/` and `docs/ui/<feature>/`. | QA |
-| `tests/qa/lib/checks.ts` | Shared checks: axe-core WCAG 2.2 AA scan, target size, visible focus, reflow at 320 px, state frames, copy, external requests. | Fixed setup (ask the Chief of Staff) |
+| `tests/qa/lib/checks.ts` | Shared checks: axe-core WCAG 2.2 AA scan, target size, visible focus, reflow at 320 px, state frames, copy, external requests. | Fixed setup (ask the Orchestrator) |
 | `tests/qa/lib/summary-reporter.ts` | Writes each run's `summary.md` and the run index. | Fixed setup |
 | `tests/qa/playwright.config.ts`, `run.mjs`, `package.json`, `package-lock.json` | Runner, versions and settings. | Fixed setup |
 | `docs/qa/<feature>/runs/<run-id>/` | One folder per run: `summary.md` (readable), `results.json` (full Playwright results), and `artifacts/` (screenshots and axe output for failures). | Written by the runner |
@@ -24,7 +24,7 @@ One folder per feature, `tests/qa/<feature>/`, named like `docs/ux/<feature>/` a
 
 The checks open the HTML designs straight from disk, so they need no server. To check the running app, start it and pass its address in `QA_BASE_URL` (see "Commands").
 
-When a project wants each check to start its own copy of the app (a fresh database per test, a fixed clock, nothing to start by hand), add a Playwright fixture in `tests/qa/lib/` that builds and starts the app on free ports and stops it afterwards. That file is fixed setup, so ask the Chief of Staff, who briefs the Build agent that owns the app. The fixture should add the annotation `{ type: 'target', description: 'real stack' }` to each test that uses it, so the run's summary says what was tested. If its tests must run one at a time, add the feature to `serialFeatures` in `playwright.config.ts`.
+When a project wants each check to start its own copy of the app (a fresh database per test, a fixed clock, nothing to start by hand), add a Playwright fixture in `tests/qa/lib/` that builds and starts the app on free ports and stops it afterwards. That file is fixed setup, so ask the Orchestrator, who briefs the Build agent that owns the app. The fixture should add the annotation `{ type: 'target', description: 'real stack' }` to each test that uses it, so the run's summary says what was tested. If its tests must run one at a time, add the feature to `serialFeatures` in `playwright.config.ts`.
 
 ### Target-size rule (`findSmallTargets`, `expectTargetSizes`)
 

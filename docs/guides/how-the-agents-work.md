@@ -11,36 +11,36 @@
 
 ## One step, in detail
 
-Every piece of work goes through the Chief of Staff. Specialists never talk to you or to each other directly, and the agent that wrote the work never reviews it.
+Every piece of work goes through the Orchestrator. Specialists never talk to you or to each other directly, and the agent that wrote the work never reviews it.
 
 ```mermaid
 sequenceDiagram
     actor You
-    participant CoS as Chief of Staff
+    participant Orch as Orchestrator
     participant S as Specialist
     participant R as Reviewer
-    You->>CoS: Asks for a change
-    CoS->>S: Brief: goal, context, create, done means, constraints
+    You->>Orch: Asks for a change
+    Orch->>S: Brief: goal, context, create, done means, constraints
     opt Blocked or unsure
-        S-->>CoS: Numbered questions, each with a recommended answer
-        CoS-->>You: Questions it can't answer from the plan or the files
-        You->>CoS: Answers
-        CoS->>S: Answers, word for word
+        S-->>Orch: Numbered questions, each with a recommended answer
+        Orch-->>You: Questions it can't answer from the plan or the files
+        You->>Orch: Answers
+        Orch->>S: Answers, word for word
     end
     S->>S: Writes the work and a report in docs/reviews/
-    S-->>CoS: Five-line reply and the report's path
-    CoS->>R: Review brief
-    R-->>CoS: Pass, or changes with an owner for each
+    S-->>Orch: Five-line reply and the report's path
+    Orch->>R: Review brief
+    R-->>Orch: Pass, or changes with an owner for each
     opt Changes needed
-        CoS->>S: Fixes, batched into one brief per owner
+        Orch->>S: Fixes, batched into one brief per owner
         Note over S,R: Back to review until it passes
     end
-    CoS-->>You: Result and what is still open
+    Orch-->>You: Result and what is still open
 ```
 
 ## The life cycle
 
-Purple boxes write the work; the six-sided boxes review it. The Chief of Staff skips a phase the change doesn't touch and says so.
+Purple boxes write the work; the six-sided boxes review it. The Orchestrator skips a phase the change doesn't touch and says so.
 
 ```mermaid
 flowchart TD
@@ -72,16 +72,16 @@ flowchart TD
     ta --> cr2
     qa2 --> rel
     merge --> ops
-    ops -. "findings" .-> cos(["Chief of Staff"])
-    cos -. "new work" .-> req
+    ops -. "findings" .-> orch(["Orchestrator"])
+    orch -. "new work" .-> req
 
     classDef writer fill:#EEEDFE,stroke:#534AB7,color:#3C3489
     classDef you fill:#EFEFEF,stroke:#5E5E5E,color:#444444
     class req,ux,ds,ui,arch,be,fe,ta,rel,ops writer
-    class merge,cos you
+    class merge,orch you
 ```
 
-Backend Build settles the API and the shared package first, then Frontend Build and Test Author run side by side; a change on one side only skips the other, and none of them writes another's files. Housekeeping (on Haiku) does the branch, commit, push and pull-request chores when the Chief of Staff asks.
+Backend Build settles the API and the shared package first, then Frontend Build and Test Author run side by side; a change on one side only skips the other, and none of them writes another's files. Housekeeping (on Haiku) does the branch, commit, push and pull-request chores when the Orchestrator asks.
 
 ## How decisions are made
 
@@ -90,14 +90,14 @@ Each question goes to the cheapest place that can answer it: the plan or the fil
 ```mermaid
 flowchart TD
     ask(["You ask for a change"]) --> unclear{"Anything unclear?"}
-    unclear -- "Yes" --> batch["Chief of Staff asks you, in one batch"] --> plan
-    unclear -- "No" --> plan["Chief of Staff plans the phases"]
+    unclear -- "Yes" --> batch["Orchestrator asks you, in one batch"] --> plan
+    unclear -- "No" --> plan["Orchestrator plans the phases"]
     plan --> phase{"Does the next phase apply?"}
     phase -- "No" --> skip["Skip it and say so"] --> phase
     phase -- "Yes" --> brief["Brief the owner of the work"]
     brief --> blocked{"Owner blocked or unsure?"}
     blocked -- "Yes" --> known{"Answer in the plan or the files?"}
-    known -- "Yes" --> cosans["Chief of Staff answers"] --> brief
+    known -- "Yes" --> orchans["Orchestrator answers"] --> brief
     known -- "No" --> youans["You answer, passed on word for word"] --> brief
     blocked -- "No" --> report["Owner writes the work and a report"]
     report --> review{"Reviewer passes it?"}
@@ -115,8 +115,8 @@ flowchart TD
 
 | Decision | Who makes it | Who checks it |
 | --- | --- | --- |
-| Goal, scope, stack, budget | You, asked by the Chief of Staff | |
-| Order of work, which phases to skip | Chief of Staff | You see the plan first |
+| Goal, scope, stack, budget | You, asked by the Orchestrator | |
+| Order of work, which phases to skip | Orchestrator | You see the plan first |
 | What the feature must do (FR, NFR, user stories) | Requirements | QA |
 | Flows, states and copy | UX | QA |
 | Tokens, components and their rules | Design Systems | QA |
