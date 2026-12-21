@@ -21,7 +21,7 @@
 
    Open http://localhost:4317. Use `--port 5000` for another port.
 
-2. In a second terminal, run the agents as usual, for example `claude --agent chief-of-staff` (see [The agent team](agents.md)). Accept the workspace trust dialog: Claude Code runs a project's hooks only in a trusted folder.
+2. In a second terminal, run the agents as usual, for example `claude --agent orchestrator` (see [The agent team](agents.md)). Accept the workspace trust dialog: Claude Code runs a project's hooks only in a trusted folder.
 
 The page updates as the agents work. There's nothing to refresh.
 
@@ -37,7 +37,7 @@ pnpm agents:dashboard --demo
 
 **Overview** (`esc` from anywhere):
 
-- **Plan.** The Chief of Staff's plan, as it keeps it with its to-do list: each step done, in progress or still to do, and a progress bar. Without a plan, progress counts the agents that have finished.
+- **Plan.** The Orchestrator's plan, as it keeps it with its to-do list: each step done, in progress or still to do, and a progress bar. Without a plan, progress counts the agents that have finished.
 - **Timeline.** One lane per agent that ran, over time. A bar is one run of the agent, from start to finish (outlined green while it's running). Each tick is a tool call, coloured by kind: blue for reading or searching, orange for writing or editing, green for running a command, grey for anything else. A red × is a failed call. A solid line shows one agent starting another, and a dashed line shows it reporting back. Hover anywhere to see what every agent was doing at that moment; click a lane to open that agent's log. Time runs at a fixed 10 pixels a second, so the timeline gets longer as the session goes on; it opens at the newest activity. Zoom with **−** and **+**, with ⌘ or Ctrl + scroll (or a trackpad pinch), or with `+` and `-` when the timeline has focus. **Reset zoom** (or `0`) goes back to 10 pixels a second, and **Fit all** squeezes the whole session into the panel. Move with the scrollbar or by dragging; agent names and the time axis stay in view. **Latest** jumps to the newest activity, and a timeline left at its right edge follows it.
 - **Agents.** One card per agent that ran: its status, what it was asked to do, a progress bar (from its own to-do list if it keeps one), tool calls, failed calls, files changed, time active, and what it's doing right now or how it finished. Agents in `.claude/agents/` that haven't run yet are listed under the cards.
 
@@ -56,7 +56,7 @@ pnpm agents:dashboard --demo
 - **The log.** One JSON line per event in `.claude/logs/activity.jsonl`. The folder is gitignored. Past 20 MB the file is renamed to `activity-<time>.jsonl` and a new one is started; delete old ones whenever you like.
 - **The page.** `scripts/agent-dashboard/server.ts` serves the page in `scripts/agent-dashboard/public/`, reads the agent list from `.claude/agents/*.md`, and streams the log to the page as it grows. It listens on `127.0.0.1` only. `public/model.js` turns the log into what the page shows; `pnpm test:scripts` tests it, the hook and the server (`scripts/agent-dashboard.test.ts`).
 - **Tokens** are counted from each agent's transcript when it finishes, so a running agent shows `–` until then.
-- **Which agent is which.** Inside a subagent, Claude Code gives the hook the agent's name (`agent_type`) and run id (`agent_id`). The main session is named after the agent you started it with (`claude --agent chief-of-staff`), or `main` for a plain session. A subagent is linked to the agent that started it by matching the Agent tool call to the next start of that agent type.
+- **Which agent is which.** Inside a subagent, Claude Code gives the hook the agent's name (`agent_type`) and run id (`agent_id`). The main session is named after the agent you started it with (`claude --agent orchestrator`), or `main` for a plain session. A subagent is linked to the agent that started it by matching the Agent tool call to the next start of that agent type.
 
 ## What the log keeps, and what it doesn't
 
@@ -66,7 +66,7 @@ It never keeps: your requests, an agent's brief, file contents, tool output or e
 
 ## Turning it off
 
-- For one session: `AGENT_ACTIVITY_LOG=off claude --agent chief-of-staff`.
+- For one session: `AGENT_ACTIVITY_LOG=off claude --agent orchestrator`.
 - For good on your computer: add `"disableAllHooks": true` to `.claude/settings.local.json`. That also turns off the agents' guard hooks, so prefer the first option.
 
 ## Limits

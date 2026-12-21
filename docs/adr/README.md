@@ -4,7 +4,7 @@ One file per technical decision, `NNNN-<short-title>.md`, numbered in order and 
 
 A decision that changes is not rewritten: a new ADR supersedes it, and the old one's Status says `Superseded by NNNN`.
 
-On a new project, ADR 0001 records the stack the Chief of Staff agreed with you (languages, frameworks, package layout, where it runs). Then set the Build agents' folders to match in `.claude/hooks/layout.json` (see [Set the layout](../guides/agents.md#set-the-layout)).
+On a new project, ADR 0001 records the stack the Orchestrator agreed with you (languages, frameworks, package layout, where it runs). Then set the Build agents' folders to match in `.claude/hooks/layout.json` (see [Set the layout](../guides/agents.md#set-the-layout)).
 
 | ADR | Decision | Status |
 | --- | --- | --- |

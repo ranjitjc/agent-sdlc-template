@@ -195,10 +195,10 @@ describe('dashboard model', () => {
     assert.equal(qa.tokens, 690_000);
     const ui = state.agents.find((a) => a.name === 'ui')!;
     assert.equal(ui.runs.length, 2, 'ui ran twice: the screens, then the QA fix');
-    assert.equal(ui.runs[1]!.parent, 'chief-of-staff');
+    assert.equal(ui.runs[1]!.parent, 'orchestrator');
     assert.equal(state.agents.find((a) => a.name === 'operations')!.status, 'idle');
     assert.deepEqual(state.progress, { done: 10, total: 10, of: 'steps' });
-    assert.equal(state.planner, 'chief-of-staff');
+    assert.equal(state.planner, 'orchestrator');
   });
 
   it('links each agent to the agent that started it, and back', () => {
@@ -207,7 +207,7 @@ describe('dashboard model', () => {
     const returns = state.links.filter((l) => l.type === 'return');
     assert.equal(spawns.length, 11);
     assert.equal(returns.length, 11);
-    assert.ok(spawns.every((l) => l.from === 'chief-of-staff' && l.t1 >= l.t0));
+    assert.ok(spawns.every((l) => l.from === 'orchestrator' && l.t1 >= l.t0));
   });
 
   it('shows agents running, side by side, part way through', () => {
@@ -222,7 +222,7 @@ describe('dashboard model', () => {
       .filter((a) => a.status === 'running')
       .map((a) => a.name)
       .sort();
-    assert.deepEqual(running, ['backend-build', 'chief-of-staff', 'test-author']);
+    assert.deepEqual(running, ['backend-build', 'orchestrator', 'test-author']);
     assert.ok(state.progress.done > 0 && state.progress.done < state.progress.total);
     const rows = activityAt(state, now);
     assert.ok(rows.find((r) => r.agent === 'backend-build')?.active);

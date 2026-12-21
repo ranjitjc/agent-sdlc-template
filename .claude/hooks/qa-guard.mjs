@@ -40,7 +40,7 @@ if (tool === 'Write' || tool === 'Edit' || tool === 'MultiEdit' || tool === 'Not
     'tests/qa/README.md',
   ];
   if (fixedSetup.includes(rel) || rel.startsWith('tests/qa/lib/') || rel.startsWith('tests/qa/node_modules/')) {
-    block(`${rel} is part of the fixed QA setup. Ask the Chief of Staff to change it.`);
+    block(`${rel} is part of the fixed QA setup. Ask the Orchestrator to change it.`);
   }
   if (rel.startsWith('tests/qa/') || rel.startsWith('docs/qa/')) process.exit(0);
   block(`QA can only write in tests/qa/ (its checks) and docs/qa/ (its reports). ${rel} is work under review: report the issue and name its owner instead.`);

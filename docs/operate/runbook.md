@@ -44,4 +44,4 @@ Back up before any release that adds a migration (the Release agent lists them).
 
 ## Write down what happened
 
-For anything that stopped people using the product, the Operations agent writes `docs/operate/incidents/YYYY-MM-DD-<short-title>.md`: what happened, when, how long, the cause, the fix, and what would stop it happening again. New work that comes out of it goes to the Chief of Staff.
+For anything that stopped people using the product, the Operations agent writes `docs/operate/incidents/YYYY-MM-DD-<short-title>.md`: what happened, when, how long, the cause, the fix, and what would stop it happening again. New work that comes out of it goes to the Orchestrator.

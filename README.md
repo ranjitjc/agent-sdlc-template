@@ -1,6 +1,6 @@
 # agent-sdlc-template
 
-A starting point for building software with a team of [Claude Code](https://code.claude.com/docs) agents. A **Chief of Staff** agent takes your request, asks its questions up front, and hands each piece to the right specialist across seven phases, from requirements to operations. The author of a piece of work never approves it, and guard hooks keep each agent to its own folders.
+A starting point for building software with a team of [Claude Code](https://code.claude.com/docs) agents. An **Orchestrator** agent takes your request, asks its questions up front, and hands each piece to the right specialist across seven phases, from requirements to operations. The author of a piece of work never approves it, and guard hooks keep each agent to its own folders.
 
 There is no app here yet: the agents build it with you. What you get is the team, its guards, CI, a local dashboard to watch the agents work, and the folders and docs they write into.
 
@@ -20,10 +20,10 @@ Needs Node.js 22 (`nvm use`) and pnpm 12 (`corepack enable`).
 4. Start the team and describe what you want to build:
 
    ```sh
-   claude --agent chief-of-staff
+   claude --agent orchestrator
    ```
 
-   On a new project the Chief of Staff settles the stack with you first. Then set which folders each Build agent owns in [`.claude/hooks/layout.json`](.claude/hooks/layout.json) (see [Set the layout](docs/guides/agents.md#set-the-layout)).
+   On a new project the Orchestrator settles the stack with you first. Then set which folders each Build agent owns in [`.claude/hooks/layout.json`](.claude/hooks/layout.json) (see [Set the layout](docs/guides/agents.md#set-the-layout)).
 
 5. In another terminal, watch the agents: `pnpm agents:dashboard`, then open http://localhost:4317.
 
@@ -33,7 +33,7 @@ All in [`.claude/agents/`](.claude/agents/). Each one's full role, and the folde
 
 | Agent | Phase | What it does |
 | --- | --- | --- |
-| [Chief of Staff](.claude/agents/chief-of-staff.md) | All | Clarifies, plans, briefs the others and routes issues; never does the work itself |
+| [Orchestrator](.claude/agents/orchestrator.md) | All | Clarifies, plans, briefs the others and routes issues; never does the work itself |
 | [Requirements](.claude/agents/requirements.md) | Define | Functional and non-functional requirements and user stories |
 | [UX](.claude/agents/ux.md) | Design | Users, flows, screen states and copy |
 | [Design Systems](.claude/agents/design-systems.md) | Design | Owns `docs/design-system/`: tokens, components, patterns |
@@ -53,15 +53,15 @@ All in [`.claude/agents/`](.claude/agents/). Each one's full role, and the folde
 
 | Phase | Agents | Checkpoint before moving on |
 | --- | --- | --- |
-| Prepare | Chief of Staff, using `CLAUDE.md` | You agree the plan (and, on a new project, the stack) |
+| Prepare | Orchestrator, using `CLAUDE.md` | You agree the plan (and, on a new project, the stack) |
 | Define | Requirements | QA passes the requirements |
 | Design | UX, Design Systems, UI; Architect for technical decisions | QA passes the designs; Code Reviewer approves the ADRs |
 | Develop | Backend Build first when the API or shared package changes, then Frontend Build and Test Author side by side | Code Reviewer approves |
 | Verify | QA (reruns the suite, accessibility, the running app) | QA passes |
 | Release | Release | Release Reviewer says GO; you tag and merge |
-| Operate | Operations, on a schedule | Findings go back to the Chief of Staff as new work |
+| Operate | Operations, on a schedule | Findings go back to the Orchestrator as new work |
 
-For a new feature the design work usually runs: UX (flows, states, copy), then Design Systems (component spec), then UI (HTML designs), then Design Systems (review and decisions on proposed additions), then QA. The Chief of Staff plans the order from the agents' descriptions.
+For a new feature the design work usually runs: UX (flows, states, copy), then Design Systems (component spec), then UI (HTML designs), then Design Systems (review and decisions on proposed additions), then QA. The Orchestrator plans the order from the agents' descriptions.
 
 ## Docs
 
