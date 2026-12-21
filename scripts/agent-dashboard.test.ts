@@ -29,6 +29,10 @@ import {
   parseLog,
   sessionsOf,
   tokens,
+  anchoredScroll,
+  tickStep,
+  timelineScale,
+  zoomScale,
 } from './agent-dashboard/public/model.js';
 import {
   createDashboardServer,
@@ -278,6 +282,39 @@ describe('dashboard model', () => {
     assert.equal(tokens(950), '950');
     assert.equal(tokens(12_400), '12k');
     assert.equal(tokens(1_320_000), '1.32M');
+  });
+});
+
+describe('timeline zoom', () => {
+  const hour = 3_600_000;
+
+  it('keeps a fixed scale, so the timeline grows as the session does', () => {
+    assert.deepEqual(timelineScale(hour, 900, 0.01), { plotW: 36_000, pxPerMs: 0.01 });
+    assert.equal(timelineScale(11 * hour, 900, 0.01).plotW, 396_000);
+    assert.deepEqual(timelineScale(10_000, 900, 0.01), { plotW: 900, pxPerMs: 0.01 });
+  });
+
+  it('squeezes the session into the panel only when asked to fit', () => {
+    assert.deepEqual(timelineScale(hour, 900, 'fit'), { plotW: 900, pxPerMs: 900 / hour });
+  });
+
+  it('zooms in and out between the whole session and a limit', () => {
+    assert.equal(zoomScale(hour, 900, 0.01, 2), 0.02);
+    assert.equal(zoomScale(hour, 900, 0.01, 1e6), 0.1);
+    assert.equal(zoomScale(hour, 900, 0.01, 1e-9), 900 / hour);
+    assert.equal(zoomScale(10_000, 900, 0.01, 0.5), 0.01);
+    assert.equal(zoomScale(hour, 900, 'fit', 2), 1800 / hour);
+  });
+
+  it('keeps the moment under the pointer in place while zooming', () => {
+    assert.equal(anchoredScroll(0, 450, 0.01, 0.02), 450);
+    assert.equal(anchoredScroll(450, 450, 0.02, 0.01), 0);
+  });
+
+  it('spaces the time labels at least 90px apart', () => {
+    assert.equal(tickStep(900 / hour), 600_000);
+    assert.equal(tickStep(0.09), 1_000);
+    assert.equal(tickStep(900 / (1000 * hour)), 5 * 86_400_000);
   });
 });
 

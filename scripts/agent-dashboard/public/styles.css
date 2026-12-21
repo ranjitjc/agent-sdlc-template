@@ -392,13 +392,82 @@ main:focus {
 }
 
 /* Timeline */
-.timeline-wrap {
-  position: relative;
+.tl-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.tl-tools button {
+  font: inherit;
+  min-width: 28px;
+  padding: 2px 10px;
+  color: var(--ink);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.tl-tools button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+/* Scrolls both ways. The time axis stays at the top and the agent names at the left. */
+.tl-scroll {
+  max-height: max(240px, 60vh);
+  overflow: auto;
+  overflow-x: scroll;
+  overscroll-behavior-x: contain;
+}
+/* Styled so that macOS keeps the scrollbar on screen instead of hiding it. */
+.tl-scroll::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+.tl-scroll::-webkit-scrollbar-track {
+  background: var(--surface-2);
+  border-radius: 6px;
+}
+.tl-scroll::-webkit-scrollbar-thumb {
+  background: var(--axis);
+  border: 2px solid var(--surface-2);
+  border-radius: 6px;
+}
+.tl-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--ink-2);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .tl-scroll {
+    scrollbar-color: var(--axis) var(--surface-2);
+  }
+}
+.tl-head,
+.tl-body {
+  display: flex;
+  width: max-content;
+}
+.tl-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+}
+.tl-corner,
+.tl-names {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.tl-scroll.dragging,
+.tl-scroll.dragging * {
+  cursor: grabbing !important;
+  user-select: none;
 }
 .timeline {
   display: block;
-  width: 100%;
-  overflow: visible;
+  flex: none;
 }
 .timeline text {
   fill: var(--ink-2);
