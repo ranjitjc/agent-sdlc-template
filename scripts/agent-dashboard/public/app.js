@@ -2,7 +2,20 @@
 // The agent dashboard page: an overview (plan, timeline, one card per agent) and, for the
 // agent you pick, its runs and its live log. Data comes from the server as a stream of
 // log lines (see server.ts); model.js turns them into what is shown.
-import { activityAt, buildState, clock, describe, parseLog, sessionsOf, tokens } from './model.js';
+import {
+  activityAt,
+  anchoredScroll,
+  buildState,
+  clock,
+  DEFAULT_PX_PER_MS,
+  describe,
+  parseLog,
+  sessionsOf,
+  tickStep,
+  timelineScale,
+  tokens,
+  zoomScale,
+} from './model.js';
 
 /** @typedef {import('./model.js').LogRecord} LogRecord */
 /** @typedef {import('./model.js').AgentDef} AgentDef */
@@ -29,6 +42,17 @@ let shown;
 /** @type {{ x: number, y: number } | undefined} */
 let pointer;
 let lastTimeline = 0;
+// The timeline's zoom and position, kept across redraws and visits to an agent's page.
+const view = {
+  /** @type {import('./model.js').Scale} */
+  scale: DEFAULT_PX_PER_MS,
+  follow: true, // stay with the newest activity while the view is at the right edge
+  left: 0,
+  top: 0,
+  span: 1,
+  fitW: 1,
+  pxPerMs: DEFAULT_PX_PER_MS,
+};
 
 const esc = (/** @type {unknown} */ s) =>
   String(s ?? '').replace(
@@ -147,8 +171,16 @@ function renderOverview(/** @type {State} */ s, /** @type {number} */ now) {
   if (!document.getElementById('ov')) {
     main.innerHTML = `<div id="ov">
       <section class="panel" id="plan-panel"></section>
-      <section class="panel"><h2 class="panel-title">timeline <span class="muted">hover to see what each agent was doing · click a lane to open its log</span></h2>
-        <div class="timeline-wrap" id="timeline"></div>
+      <section class="panel"><h2 class="panel-title">timeline <span class="muted">hover to see what each agent was doing · click a lane to open its log · drag to move, ⌘/ctrl + scroll or pinch to zoom</span></h2>
+        <div class="tl-tools" role="group" aria-label="Timeline zoom">
+          <button type="button" id="tl-out" aria-label="Zoom out">−</button>
+          <button type="button" id="tl-in" aria-label="Zoom in">+</button>
+          <button type="button" id="tl-reset">Reset zoom</button>
+          <button type="button" id="tl-fit">Fit all</button>
+          <button type="button" id="tl-latest">Latest</button>
+          <span class="muted" id="tl-level" aria-live="polite"></span>
+        </div>
+        <div class="tl-scroll" id="timeline" tabindex="0" role="region" aria-label="Timeline, scrollable. Plus and minus zoom, zero resets the zoom."></div>
         <div class="legend">
           <span><i class="sw k-read"></i>read or search</span>
           <span><i class="sw k-edit"></i>write or edit</span>
@@ -161,6 +193,7 @@ function renderOverview(/** @type {State} */ s, /** @type {number} */ now) {
       </section>
       <section class="panel"><h2 class="panel-title">agents <span class="muted">pick one to see its log</span></h2><div id="cards"></div></section>
     </div>`;
+    bindTimeline($('timeline'));
     lastTimeline = 0;
   }
   const active = s.agents.filter((a) => a.runs.length > 0);
@@ -230,42 +263,153 @@ function card(/** @type {Agent} */ a, /** @type {number} */ now) {
 
 const LABEL_W = 160;
 const LANE_H = 36;
-const TOP = 10;
-const AXIS_H = 26;
+const TOP = 6;
+const AXIS_H = 24;
+const PAD = 24; // room for half a time label at each end of the plot
 
-function niceStep(/** @type {number} */ span) {
-  const steps = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400].map((s) => s * 1000);
-  return steps.find((s) => span / s <= 8) ?? 28800000;
+const atRightEdge = (/** @type {HTMLElement} */ box) =>
+  box.scrollLeft + box.clientWidth >= box.scrollWidth - 4;
+
+/** Zooms by a factor, or to a set scale, keeping the point `anchorX` px into the plot still. */
+function zoom(
+  /** @type {{ by: number } | { to: import('./model.js').Scale }} */ change,
+  /** @type {number=} */ anchorX,
+) {
+  const box = $('timeline');
+  const scale = 'to' in change ? change.to : zoomScale(view.span, view.fitW, view.scale, change.by);
+  const { pxPerMs } = timelineScale(view.span, view.fitW, scale);
+  const anchor = anchorX ?? (box.clientWidth - LABEL_W) / 2;
+  const left = anchoredScroll(box.scrollLeft, anchor - PAD, view.pxPerMs, pxPerMs);
+  view.scale = scale;
+  redrawTimeline();
+  box.scrollLeft = left;
+}
+
+function redrawTimeline() {
+  if (!state) return;
+  renderTimeline(state, Date.now());
+  lastTimeline = Date.now();
+}
+
+/** Zoom and pan controls. Bound once per overview page: redraws replace only the contents. */
+function bindTimeline(/** @type {HTMLElement} */ box) {
+  // A new page element starts at the top left: go back to where the reader was.
+  box.dataset.restore = '1';
+  $('tl-in').addEventListener('click', () => zoom({ by: 1.6 }));
+  $('tl-out').addEventListener('click', () => zoom({ by: 1 / 1.6 }));
+  $('tl-reset').addEventListener('click', () => zoom({ to: DEFAULT_PX_PER_MS }));
+  $('tl-fit').addEventListener('click', () => zoom({ to: 'fit' }));
+  $('tl-latest').addEventListener('click', () => {
+    box.scrollLeft = box.scrollWidth;
+  });
+  box.addEventListener('scroll', () => {
+    view.follow = atRightEdge(box);
+    view.left = box.scrollLeft;
+    view.top = box.scrollTop;
+  });
+  box.addEventListener(
+    'wheel',
+    (e) => {
+      // A trackpad pinch arrives as a wheel event with ctrlKey set.
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const delta = Math.max(-50, Math.min(50, e.deltaY));
+      zoom({ by: Math.exp(-delta / 100) }, e.clientX - box.getBoundingClientRect().left - LABEL_W);
+    },
+    { passive: false },
+  );
+  box.addEventListener('keydown', (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === '+' || e.key === '=') zoom({ by: 1.6 });
+    else if (e.key === '-') zoom({ by: 1 / 1.6 });
+    else if (e.key === '0') zoom({ to: DEFAULT_PX_PER_MS });
+    else return;
+    e.preventDefault();
+  });
+  let drag = /** @type {{ x: number, y: number, left: number, top: number } | undefined} */ (
+    undefined
+  );
+  let dragged = false;
+  box.addEventListener('pointerdown', (e) => {
+    dragged = false;
+    if (e.pointerType !== 'mouse' || e.button !== 0) return;
+    // A press on a scrollbar is the browser's to handle.
+    const r = box.getBoundingClientRect();
+    if (e.clientX - r.left > box.clientWidth || e.clientY - r.top > box.clientHeight) return;
+    drag = { x: e.clientX, y: e.clientY, left: box.scrollLeft, top: box.scrollTop };
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drag || !box.isConnected) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    if (!dragged && Math.hypot(dx, dy) < 4) return;
+    dragged = true;
+    box.classList.add('dragging');
+    box.scrollLeft = drag.left - dx;
+    box.scrollTop = drag.top - dy;
+  });
+  window.addEventListener('pointerup', () => {
+    drag = undefined;
+    box.classList.remove('dragging');
+  });
+  // The click that ends a drag must not open an agent's log.
+  box.addEventListener(
+    'click',
+    (e) => {
+      if (dragged) e.stopPropagation();
+      dragged = false;
+    },
+    true,
+  );
 }
 
 function renderTimeline(/** @type {State} */ s, /** @type {number} */ now) {
   const box = $('timeline');
   const lanes = s.agents.filter((a) => a.runs.length > 0);
+  const controls = ['tl-in', 'tl-out', 'tl-reset', 'tl-fit', 'tl-latest'];
+  for (const id of controls) /** @type {HTMLButtonElement} */ ($(id)).disabled = !lanes.length;
   if (lanes.length === 0) {
     box.innerHTML = '<p class="empty">No agent has started in this session yet.</p>';
+    $('tl-level').textContent = '';
     return;
   }
-  const width = Math.max(box.clientWidth, 500);
-  const plotW = width - LABEL_W - 14;
-  const height = TOP + lanes.length * LANE_H + AXIS_H;
   const span = Math.max(s.end - s.start, 1000);
-  const x = (/** @type {number} */ t) => LABEL_W + ((t - s.start) / span) * plotW;
+  const fitW = Math.max(box.clientWidth - LABEL_W - 2 * PAD, 300);
+  const { plotW, pxPerMs } = timelineScale(span, fitW, view.scale);
+  // At the right edge, stay there as the timeline grows.
+  const restore = box.dataset.restore === '1';
+  const follow = restore ? view.follow : atRightEdge(box);
+  const left = restore ? view.left : box.scrollLeft;
+  const top = restore ? view.top : box.scrollTop;
+  delete box.dataset.restore;
+  Object.assign(view, { span, fitW, pxPerMs });
+  const perSecond = pxPerMs * 1000;
+  $('tl-level').textContent =
+    view.scale === 'fit'
+      ? 'whole session'
+      : `${perSecond < 1 ? perSecond.toPrecision(2) : Math.round(perSecond)} px per second`;
+
+  const width = plotW + 2 * PAD;
+  const height = TOP + lanes.length * LANE_H + TOP;
+  const x = (/** @type {number} */ t) => PAD + (t - s.start) * pxPerMs;
   const laneOf = new Map(lanes.map((a, i) => [a.name, i]));
   const y = (/** @type {number} */ i) => TOP + i * LANE_H + LANE_H / 2;
 
+  let axis = '';
+  let names = '';
   let svg = '';
-  const step = niceStep(span);
-  for (let t = 0; t <= span; t += step) {
+  const step = tickStep(pxPerMs);
+  for (let t = 0; t <= plotW / pxPerMs; t += step) {
     const xt = x(s.start + t);
-    svg += `<line class="grid" x1="${xt}" x2="${xt}" y1="${TOP}" y2="${height - AXIS_H}"/>`;
-    svg += `<text x="${xt}" y="${height - 8}" text-anchor="middle">${clock(t)}</text>`;
+    svg += `<line class="grid" x1="${xt}" x2="${xt}" y1="0" y2="${height}"/>`;
+    axis += `<text x="${xt}" y="${AXIS_H - 9}" text-anchor="middle">${clock(t)}</text>`;
   }
-  svg += `<line class="axis" x1="${LABEL_W}" x2="${width - 14}" y1="${height - AXIS_H}" y2="${height - AXIS_H}"/>`;
+  axis += `<line class="axis" x1="0" x2="${width}" y1="${AXIS_H - 0.5}" y2="${AXIS_H - 0.5}"/>`;
 
   lanes.forEach((a, i) => {
     const yy = y(i);
-    svg += `<text class="lane-name" data-agent="${esc(a.name)}" x="0" y="${yy - 2}">${esc(a.name)}</text>`;
-    svg += `<text x="0" y="${yy + 12}">${esc(`${a.calls} calls · ${tokens(a.tokens)} tok`)}</text>`;
+    names += `<text class="lane-name" data-agent="${esc(a.name)}" x="0" y="${yy - 2}">${esc(a.name)}</text>`;
+    names += `<text x="0" y="${yy + 12}">${esc(`${a.calls} calls · ${tokens(a.tokens)} tok`)}</text>`;
     const first = a.runs[0];
     const last = a.runs.at(-1);
     if (first && last) {
@@ -299,13 +443,24 @@ function renderTimeline(/** @type {State} */ s, /** @type {number} */ now) {
     svg += `<path class="link ${link.type}" d="M${x0} ${y0} C${x0} ${my} ${x1} ${my} ${x1} ${y1}"/>`;
   }
 
-  svg += `<line class="scrub" id="scrub" x1="0" x2="0" y1="${TOP}" y2="${height - AXIS_H}" visibility="hidden"/>`;
-  svg += `<rect class="hit" id="hit" x="${LABEL_W}" y="0" width="${plotW}" height="${height - AXIS_H}"/>`;
+  svg += `<line class="scrub" id="scrub" x1="0" x2="0" y1="0" y2="${height}" visibility="hidden"/>`;
+  svg += `<rect class="hit" id="hit" x="${PAD}" y="0" width="${plotW}" height="${height}"/>`;
 
   const label = `Timeline of ${lanes.length} agents over ${clock(span)}. ${lanes
     .map((a) => `${a.name}: ${a.runs.length} runs, ${a.calls} tool calls, ${a.failed} failed`)
     .join('; ')}.`;
-  box.innerHTML = `<svg class="timeline" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${esc(label)}">${svg}</svg>`;
+  const part = (
+    /** @type {string} */ name,
+    /** @type {number} */ w,
+    /** @type {number} */ h,
+    /** @type {string} */ body,
+    attrs = '',
+  ) =>
+    `<svg class="timeline ${name}" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" ${attrs}>${body}</svg>`;
+  box.innerHTML = `<div class="tl-head">${part('tl-corner', LABEL_W, AXIS_H, '')}${part('tl-axis', width, AXIS_H, axis, 'aria-hidden="true"')}</div>
+    <div class="tl-body">${part('tl-names', LABEL_W, height, names)}${part('tl-plot', width, height, svg, `role="img" aria-label="${esc(label)}"`)}</div>`;
+  box.scrollLeft = follow ? box.scrollWidth : left;
+  box.scrollTop = top;
 
   const hit = /** @type {SVGRectElement} */ (
     /** @type {unknown} */ (document.getElementById('hit'))
@@ -315,7 +470,7 @@ function renderTimeline(/** @type {State} */ s, /** @type {number} */ now) {
   );
   const tAt = (/** @type {number} */ clientX) => {
     const r = hit.getBoundingClientRect();
-    return s.start + ((clientX - r.left) / r.width) * span;
+    return s.start + Math.min(span, (clientX - r.left) / pxPerMs);
   };
   const show = (/** @type {number} */ clientX, /** @type {number} */ clientY) => {
     const t = tAt(clientX);
@@ -348,7 +503,7 @@ function renderTimeline(/** @type {State} */ s, /** @type {number} */ now) {
   });
   hit.addEventListener('click', (e) => {
     const r = hit.getBoundingClientRect();
-    const yy = ((e.clientY - r.top) / r.height) * (height - AXIS_H);
+    const yy = e.clientY - r.top;
     const i = Math.floor((yy - TOP) / LANE_H);
     const lane = lanes[Math.max(0, Math.min(lanes.length - 1, i))];
     if (lane) openAgent(lane.name);
@@ -540,6 +695,7 @@ window.addEventListener('resize', () => {
 });
 sessionSelect.addEventListener('change', () => {
   chosenSession = sessionSelect.value || undefined;
+  Object.assign(view, { scale: DEFAULT_PX_PER_MS, follow: true, left: 0, top: 0 });
   dirty = true;
   main.innerHTML = '';
   render();

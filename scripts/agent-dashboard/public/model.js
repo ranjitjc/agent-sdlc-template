@@ -446,6 +446,76 @@ export function clock(/** @type {number} */ ms) {
   return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
+/* ---------- timeline zoom ---------- */
+
+// The timeline has a fixed scale, in pixels per millisecond, so it gets longer as the session
+// goes on. It is squeezed to fit the panel ('fit') only when the reader asks for that.
+/** @typedef {number | 'fit'} Scale */
+export const DEFAULT_PX_PER_MS = 0.01; // 10px a second
+const MAX_PX_PER_MS = 0.1;
+
+/** The plot's width and scale. The plot is never narrower than the room there is for it. */
+export function timelineScale(
+  /** @type {number} */ span,
+  /** @type {number} */ fitW,
+  /** @type {Scale} */ scale,
+) {
+  const pxPerMs = scale === 'fit' ? fitW / span : scale;
+  return { plotW: Math.max(fitW, span * pxPerMs), pxPerMs };
+}
+
+/** The scale after zooming by `factor`, no further out than the whole session. */
+export function zoomScale(
+  /** @type {number} */ span,
+  /** @type {number} */ fitW,
+  /** @type {Scale} */ scale,
+  /** @type {number} */ factor,
+) {
+  const min = Math.min(fitW / span, DEFAULT_PX_PER_MS);
+  const next = timelineScale(span, fitW, scale).pxPerMs * factor;
+  return Math.max(min, Math.min(MAX_PX_PER_MS, next));
+}
+
+/** The scroll position that keeps the moment `anchorX` pixels into the view where it is. */
+export function anchoredScroll(
+  /** @type {number} */ scroll,
+  /** @type {number} */ anchorX,
+  /** @type {number} */ oldScale,
+  /** @type {number} */ newScale,
+) {
+  return Math.max(0, ((scroll + anchorX) / oldScale) * newScale - anchorX);
+}
+
+const DAY_S = 86_400;
+const TICK_STEPS = [
+  1,
+  2,
+  5,
+  10,
+  30,
+  60,
+  120,
+  300,
+  600,
+  900,
+  1800,
+  3600,
+  7200,
+  14400,
+  28800,
+  43200,
+  DAY_S,
+  2 * DAY_S,
+  5 * DAY_S,
+  10 * DAY_S,
+  30 * DAY_S,
+].map((s) => s * 1000);
+
+/** The time between axis labels, so they're at least `minGap` pixels apart. */
+export function tickStep(/** @type {number} */ pxPerMs, minGap = 90) {
+  return TICK_STEPS.find((step) => step * pxPerMs >= minGap) ?? 30 * DAY_S * 1000;
+}
+
 /** 950, 12.4k, 1.32M */
 export function tokens(/** @type {number | undefined} */ n) {
   if (n === undefined || n === null) return '–';
