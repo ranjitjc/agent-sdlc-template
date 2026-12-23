@@ -1,7 +1,9 @@
 #!/usr/bin/env node
-// PreToolUse hook for the agents that review, test or report on other agents' work
-// (code-reviewer, release-reviewer, test-author, release, operations), for the two
-// agents that write code (frontend-build, backend-build) and for requirements.
+// PreToolUse hook for every agent except the Orchestrator (which has no write tools)
+// and QA (which has qa-guard.mjs): the agents that review, test or report on other
+// agents' work (code-reviewer, release-reviewer, test-author, release, operations), the
+// two agents that write code (frontend-build, backend-build), the agents that write the
+// specs and designs (requirements, ux, design-systems, ui, architect) and housekeeping.
 // Each agent's frontmatter runs it with its role name:
 //   node "$CLAUDE_PROJECT_DIR/.claude/hooks/role-guard.mjs" <role>
 //
@@ -10,8 +12,10 @@
 // project's checks, and a few role-specific commands). The Build agents need a working
 // shell, so for them Bash is open except for BUILD_BLOCKED (deleting, rewriting git
 // history, pushing, GitHub, publishing), a commit on main, and a shell write that names
-// a path another agent owns. Anything blocked exits with code 2, and the reason is shown
-// to the agent.
+// a path another agent owns. Housekeeping's shell is open for git and pull-request chores
+// except HOUSEKEEPING_BLOCKED (deleting, force-pushing, pushing to main, rewriting history,
+// merging a pull request, tags and other GitHub changes) and any shell write inside the
+// repository. Anything blocked exits with code 2, and the reason is shown to the agent.
 //
 // Like qa-guard.mjs, this is a guard against mistakes, not a security boundary: the
 // checks it allows run code with the user's permissions. Claude Code runs a project
@@ -52,6 +56,25 @@ export const BUILD_BLOCKED = [
   /\bgit\s+commit\b[^;&|]*--amend\b/,
   /--no-verify\b/,
   /(^|[\s;&|(])gh\s/,
+  /\b(npm|pnpm|yarn)\s+publish\b/,
+  /(^|[\s;&|(])sudo\s/,
+];
+
+// What Housekeeping may never run. It branches, commits, pushes a feature branch, opens
+// pull requests and merges a worktree branch the brief names; the rest is the user's.
+export const HOUSEKEEPING_BLOCKED = [
+  /(^|[\s;&|(])(rm|rmdir|unlink|shred)(\s|$)/,
+  /\bfind\b[^;&|]*\s-delete\b/,
+  /\bgit\s+push\b[^;&|]*(\s-f\b|--force|--mirror|--delete|\s-d\b|\s\+|\s:)/,
+  /\bgit\s+push\b[^;&|]*[\s:](main|master)(\s|$)/,
+  /\bgit\s+(reset\s+--hard|clean|rebase|tag|cherry-pick|filter-branch|update-ref|restore|reflog\s+expire)\b/,
+  /\bgit\s+branch\s+-[dDmM]\b/,
+  /\bgit\s+checkout\s+(--\s|\.(\s|$))/,
+  /\bgit\s+stash\s+(drop|clear)\b/,
+  /\bgit\s+commit\b[^;&|]*--amend\b/,
+  /--no-verify\b/,
+  /\bgh\s+pr\s+(merge|close)\b/,
+  /\bgh\s+(repo|release|secret|variable|api|auth|ruleset|workflow|run|label|issue)\b/,
   /\b(npm|pnpm|yarn)\s+publish\b/,
   /(^|[\s;&|(])sudo\s/,
 ];
@@ -121,13 +144,29 @@ export const ROLES = {
     protect: [...OTHERS, ...BACKEND],
   },
   'backend-build': {
-    write: [...BACKEND, ...ROOT_SETUP, 'docs/build/', 'docs/reviews/', 'pnpm-lock.yaml', 'README.md', 'docs/guides/'],
+    write: [...BACKEND, ...ROOT_SETUP, 'CLAUDE.md', 'docs/build/', 'docs/reviews/', 'pnpm-lock.yaml', 'README.md', 'docs/guides/'],
     shell: 'build',
     protect: [...OTHERS, ...FRONTEND],
   },
   requirements: {
     write: ['docs/requirements/', 'docs/reviews/'],
     bash: [GIT_READ],
+  },
+  ux: {
+    write: ['docs/ux/', 'docs/reviews/'],
+  },
+  'design-systems': {
+    write: ['docs/design-system/', 'docs/reviews/'],
+  },
+  ui: {
+    write: ['docs/ui/', 'docs/reviews/'],
+  },
+  architect: {
+    write: ['docs/architecture/', 'docs/adr/', 'docs/reviews/'],
+  },
+  housekeeping: {
+    write: [],
+    shell: 'housekeeping',
   },
 };
 
@@ -161,6 +200,18 @@ function protectedTarget(command, protect) {
   return null;
 }
 
+function insideRepo(target, root) {
+  if (!isAbsolute(target)) return true;
+  const rel = relative(root, resolve(target));
+  return !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+export function repoRoot(cwd) {
+  if (!cwd) return null;
+  const r = spawnSync('git', ['-C', cwd, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' });
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
 function currentBranch(root) {
   const r = spawnSync('git', ['-C', root, 'branch', '--show-current'], { encoding: 'utf8' });
   return r.status === 0 ? r.stdout.trim() : '';
@@ -191,6 +242,7 @@ export function check(role, input, rootDir, branch) {
     }
     if (rules.write.some((entry) => matches(rel, entry))) return null;
     if ((rules.writeMatch ?? []).some((re) => re.test(rel))) return null;
+    if (!rules.write.length) return `the ${role} agent doesn't edit files. Report what needs to change instead.`;
     return (
       `the ${role} agent can write only in ${rules.write.join(', ')}. ${rel} belongs to another agent: ` +
       'report what needs to change and who owns it instead.'
@@ -215,6 +267,22 @@ export function check(role, input, rootDir, branch) {
     return null;
   }
 
+  if (tool === 'Bash' && rules.shell === 'housekeeping') {
+    const command = String(args.command ?? '').trim();
+    if (HOUSEKEEPING_BLOCKED.some((re) => re.test(command))) {
+      return (
+        "Housekeeping doesn't delete, force-push, push to main, rewrite history, tag, merge pull requests " +
+        "or change GitHub settings. Stop and report the chore to the Orchestrator: those steps are the user's."
+      );
+    }
+    if (/\bgit\s+commit\b/.test(command) && (branch ?? currentBranch(root)) === 'main') {
+      return 'never commit on main. Create a branch first (git switch -c <branch>).';
+    }
+    const inRepo = shellTargets(command).find((t) => insideRepo(t, root));
+    if (inRepo) return `Housekeeping doesn't write files (${inRepo}). Write a pull-request body to /tmp if you need a file.`;
+    return null;
+  }
+
   if (tool === 'Bash') {
     const command = String(args.command ?? '').trim();
     if (!rules.bash) return `the ${role} agent has no shell.`;
@@ -234,7 +302,9 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(new URL(i
 if (isMain) {
   const role = process.argv[2];
   const input = JSON.parse(readFileSync(0, 'utf8'));
-  const reason = check(role, input, process.env.CLAUDE_PROJECT_DIR);
+  // A subagent with `isolation: worktree` (Test Author) works in its own checkout, so the
+  // repository root comes from the agent's working folder, not from CLAUDE_PROJECT_DIR.
+  const reason = check(role, input, repoRoot(input.cwd) ?? process.env.CLAUDE_PROJECT_DIR);
   if (reason) block(reason);
   process.exit(0);
 }

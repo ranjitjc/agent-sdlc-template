@@ -1,0 +1,3 @@
+# Gitignored files a worktree needs (Test Author runs in its own worktree; see
+# docs/guides/checkpoints.md, "Agents that run side by side")
+.env

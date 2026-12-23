@@ -2,9 +2,13 @@
 // with the tool call as JSON on stdin, and must exit 0 (allowed) or 2 (blocked).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { resolve } from 'node:path';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 
+import { changedCode, firstFailure } from '../.claude/hooks/checks-before-done.mjs';
+import { checkStart, isReleasePrompt, WINDOW_MS } from '../.claude/hooks/release-gate.mjs';
 import { check, LAYOUT } from '../.claude/hooks/role-guard.mjs';
 
 const root = resolve(import.meta.dirname, '..');
@@ -234,5 +238,122 @@ describe('role-guard', () => {
     assert.equal(as('requirements', write('apps/web/src/main.tsx')), 2);
     assert.equal(as('requirements', bash('git log --oneline -5')), 0);
     assert.equal(as('requirements', bash('pnpm test')), 2);
+  });
+
+  it('keeps UX, Design Systems, UI and the Architect in their own folders', () => {
+    assert.equal(as('ux', write('docs/ux/checkout/flow/01-users.md')), 0);
+    assert.equal(as('ux', write('docs/ui/checkout/index.html')), 2);
+    assert.equal(as('design-systems', write('docs/design-system/tokens.css')), 0);
+    assert.equal(as('design-systems', write('docs/ux/checkout/flow.md')), 2);
+    assert.equal(as('ui', write('docs/ui/checkout/cart.html')), 0);
+    assert.equal(as('ui', write('docs/design-system/tokens.css')), 2);
+    assert.equal(as('architect', write('docs/adr/0006-x.md')), 0);
+    assert.equal(as('architect', write('docs/architecture/checkout/milestones.md')), 0);
+    assert.equal(as('architect', write('apps/api/src/index.ts')), 2);
+    for (const role of ['ux', 'design-systems', 'ui', 'architect']) {
+      assert.equal(as(role, write('docs/reviews/design/01-x.md')), 0, role);
+      assert.equal(as(role, bash('git status')), 2, role);
+    }
+  });
+
+  it('lets Housekeeping branch, commit, push a branch and open a pull request, and nothing more', () => {
+    for (const command of [
+      'git switch -c claude/feature',
+      'git add -A',
+      'git commit -m "Add the cart"',
+      'git push -u origin claude/feature',
+      'gh pr create --title "Cart" --body-file /tmp/body.md',
+      'git merge --no-ff worktree-agent-1',
+      'git merge --abort',
+    ]) {
+      assert.equal(as('housekeeping', bash(command)), 0, command);
+    }
+    for (const command of [
+      'git push --force origin claude/feature',
+      'git push -f origin claude/feature',
+      'git push origin main',
+      'git push origin HEAD:main',
+      'git push origin :claude/feature',
+      'git rebase main',
+      'git tag v1.0.0',
+      'git branch -D claude/feature',
+      'git commit --amend -m x',
+      'gh pr merge 12',
+      'gh api repos/x/y',
+      'rm -rf docs',
+      'echo x > README.md',
+    ]) {
+      assert.equal(as('housekeeping', bash(command)), 2, command);
+    }
+    assert.equal(as('housekeeping', write('README.md')), 2);
+    const commit = { tool_name: 'Bash', tool_input: { command: 'git commit -m "x"' } };
+    assert.equal(check('housekeeping', commit, root, 'main') !== null, true);
+  });
+});
+
+describe('checks-before-done', () => {
+  it('skips a run that changed only docs', () => {
+    assert.deepEqual(
+      changedCode(' M docs/build/checkout.md\n?? docs/reviews/develop/01-x.md\n'),
+      [],
+    );
+    assert.deepEqual(changedCode(' M apps/api/src/store.ts\nR  a.ts -> apps/web/b.ts\n'), [
+      'apps/api/src/store.ts',
+      'apps/web/b.ts',
+    ]);
+  });
+
+  it('stops at the first failing check and passes its output back', () => {
+    const ran: string[] = [];
+    const message = firstFailure((command: string) => {
+      ran.push(command);
+      return command === 'pnpm lint'
+        ? { status: 1, output: 'error: x is unused' }
+        : { status: 0, output: '' };
+    });
+    assert.deepEqual(ran, ['pnpm typecheck', 'pnpm lint']);
+    assert.match(message ?? '', /`pnpm lint` fails/);
+    assert.match(message ?? '', /x is unused/);
+    assert.equal(
+      firstFailure(() => ({ status: 0, output: '' })),
+      null,
+    );
+  });
+});
+
+describe('release-gate', () => {
+  it('marks only a prompt you typed that starts with /release', () => {
+    assert.equal(isReleasePrompt('/release 0.1.0'), true);
+    assert.equal(isReleasePrompt('  /release'), true);
+    assert.equal(isReleasePrompt('please cut a release'), false);
+    assert.equal(isReleasePrompt('/releases'), false);
+  });
+
+  it('lets the release agent start only within six hours of /release', () => {
+    const now = 1_000_000_000_000;
+    assert.notEqual(checkStart('release', NaN, now), null);
+    assert.equal(checkStart('release', now - 60_000, now), null);
+    assert.notEqual(checkStart('release', now - WINDOW_MS - 1, now), null);
+    assert.equal(checkStart('frontend-build', NaN, now), null);
+  });
+
+  it('blocks the Agent call as a hook', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-gate-'));
+    const gate = resolve(root, '.claude/hooks/release-gate.mjs');
+    const start = (mode: string, input: object) =>
+      spawnSync(process.execPath, [gate, mode], {
+        input: JSON.stringify(input),
+        env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+        encoding: 'utf8',
+      }).status;
+    const call = { tool_name: 'Agent', tool_input: { subagent_type: 'release' } };
+    assert.equal(start('check', call), 2);
+    assert.equal(start('mark', { prompt: 'cut a release' }), 0);
+    assert.equal(start('check', call), 2);
+    assert.equal(start('mark', { prompt: '/release 0.1.0' }), 0);
+    assert.equal(start('check', call), 0);
+    mkdirSync(join(dir, '.claude', 'state'), { recursive: true });
+    writeFileSync(join(dir, '.claude', 'state', 'release-requested'), '0\n');
+    assert.equal(start('check', call), 2);
   });
 });

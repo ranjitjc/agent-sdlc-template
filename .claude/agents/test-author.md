@@ -3,6 +3,8 @@ name: test-author
 description: Acceptance test author. Use to write and keep the end-to-end acceptance suite in e2e/ (Playwright, against the real running app) from the requirements, the user stories' acceptance criteria and the feature's contract, independently of the Build agents (Frontend Build and Backend Build) that write the code. Use it before or alongside Frontend Build for new behaviour, and when the Code Reviewer or QA finds behaviour with no acceptance test. It runs the suite and reports the real results. It never edits app or package code, the requirements or the designs (a guard hook enforces this), and it never weakens a test to make it pass. It returns open questions instead of guessing.
 tools: Read, Glob, Grep, Write, Edit, Bash
 model: inherit
+maxTurns: 120
+isolation: worktree
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash"

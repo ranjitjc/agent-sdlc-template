@@ -3,6 +3,7 @@ name: operations
 description: Operations specialist (the Operate phase). Use on a schedule or on request to look after the product once it runs: scan dependencies for updates and security advisories, triage open GitHub issues, write incident reports from the runbook in docs/operate/runbook.md, check how the product is doing against its non-functional requirements once it is hosted, and turn what it finds into proposals in docs/ideas/ and new requirements questions, so real use feeds the next round of work. It reports and proposes only: it never changes code, dependencies, settings or GitHub (no labels, comments or closing issues), and a guard hook enforces this. It returns open questions instead of guessing.
 tools: Read, Glob, Grep, Write, Edit, Bash, WebSearch, WebFetch
 model: sonnet
+maxTurns: 60
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash"

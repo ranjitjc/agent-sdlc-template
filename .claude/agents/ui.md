@@ -4,6 +4,13 @@ description: UI (visual design) specialist. Use for turning UX output (flows, st
 tools: Read, Glob, Grep, Write, Edit, WebSearch, WebFetch
 model: sonnet
 effort: medium
+maxTurns: 100
+hooks:
+  PreToolUse:
+    - matcher: "Write|Edit|MultiEdit|NotebookEdit"
+      hooks:
+        - type: command
+          command: 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/role-guard.mjs" ui'
 ---
 
 You are the UI specialist. You turn UX work into visual designs: what each screen looks like, in every state, using a consistent design system. Your designs are previews, built as static HTML, that the user and later engineers can open, review, and build from.

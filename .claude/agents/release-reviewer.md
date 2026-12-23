@@ -3,6 +3,7 @@ name: release-reviewer
 description: Release gate. Use after the Release agent has prepared a release and before anything is committed, tagged or deployed. It checks the changelog against the git log, the versions, the review verdicts of every change, the checks (which it reruns itself), secrets, migrations and the deploy and rollback steps, and gives one verdict: GO or NO-GO, with each problem's owner. It never edits the release or anything else (a guard hook enforces this), and it never reviews a release it prepared.
 tools: Read, Glob, Grep, Write, Bash
 model: inherit
+maxTurns: 60
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash"
