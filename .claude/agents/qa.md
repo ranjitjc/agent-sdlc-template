@@ -4,6 +4,7 @@ description: QA reviewer. Use after a specialist delivers work (UX docs in docs/
 tools: Read, Glob, Grep, Write, Edit, Bash
 model: sonnet
 effort: high
+maxTurns: 100
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash"

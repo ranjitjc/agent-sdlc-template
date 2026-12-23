@@ -53,12 +53,12 @@ All in [`.claude/agents/`](.claude/agents/). Each one's full role, and the folde
 
 | Phase | Agents | Checkpoint before moving on |
 | --- | --- | --- |
-| Prepare | Orchestrator, using `CLAUDE.md` | You agree the plan (and, on a new project, the stack) |
-| Define | Requirements | QA passes the requirements |
-| Design | UX, Design Systems, UI; Architect for technical decisions | QA passes the designs; Code Reviewer approves the ADRs |
-| Develop | Backend Build first when the API or shared package changes, then Frontend Build and Test Author side by side | Code Reviewer approves |
+| Prepare | Orchestrator, using `CLAUDE.md` | You approve the plan and its tier (Small, Standard or Risky), and on a new project the stack |
+| Define | Requirements | QA passes the requirements; you approve the acceptance criteria |
+| Design | UX, Design Systems, UI; Architect for technical decisions and the milestones | QA passes the designs; Code Reviewer approves the ADRs; you approve the ADRs and milestones before code |
+| Develop | One milestone at a time, tests first: Backend Build first when the API or shared package changes, then Frontend Build and Test Author side by side | The checks pass; you look at each milestone; Code Reviewer approves |
 | Verify | QA (reruns the suite, accessibility, the running app) | QA passes |
-| Release | Release | Release Reviewer says GO; you tag and merge |
+| Release | Release, only when you type `/release` | Release Reviewer says GO; you tag and merge |
 | Operate | Operations, on a schedule | Findings go back to the Orchestrator as new work |
 
 For a new feature the design work usually runs: UX (flows, states, copy), then Design Systems (component spec), then UI (HTML designs), then Design Systems (review and decisions on proposed additions), then QA. The Orchestrator plans the order from the agents' descriptions.
@@ -69,6 +69,7 @@ For a new feature the design work usually runs: UX (flows, states, copy), then D
 | --- | --- |
 | [The agent team](docs/guides/agents.md) | How to run the agents, setting the layout, each role in full, where each one's work goes, adding an agent |
 | [How the agents work together](docs/guides/how-the-agents-work.md) | Diagrams of one step, the whole life cycle and how decisions are made, and who decides what |
+| [Checkpoints, milestones and guards](docs/guides/checkpoints.md) | The three tiers, where you sign off, milestones, what the hooks enforce and what happens when one blocks |
 | [Agent dashboard](docs/guides/agent-dashboard.md) | A local page with each agent's status, progress, live log and a timeline of the whole run |
 | [Testing and QA](docs/guides/testing.md) | The automated checks, CI, the end-to-end suite, running QA, checks only a person can do |
 | [`CLAUDE.md`](CLAUDE.md) | The short rules every agent session reads first |

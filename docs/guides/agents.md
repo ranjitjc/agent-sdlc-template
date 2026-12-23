@@ -10,7 +10,7 @@
 - [Where the work goes](#where-the-work-goes)
 - [Adding a new agent](#adding-a-new-agent)
 
-For diagrams of how the agents work together, and who decides what, see [How the agents work together](how-the-agents-work.md).
+For diagrams of how the agents work together, and who decides what, see [How the agents work together](how-the-agents-work.md). For where you sign off, milestones and what the hooks enforce, see [Checkpoints, milestones and guards](checkpoints.md).
 
 To watch the agents while they work (each one's status, its live log and a timeline of the run), see the [Agent dashboard](agent-dashboard.md).
 
@@ -24,11 +24,11 @@ To watch the agents while they work (each one's status, its live log and a timel
    claude --agent orchestrator
    ```
 
-3. Describe what you want. The Orchestrator will ask its questions first, show you a short plan, and then run the specialists.
+3. Describe what you want. The Orchestrator will ask its questions first, show you a short plan with its tier, and wait for your yes before it runs the specialists. It stops again at the checkpoints in [Checkpoints, milestones and guards](checkpoints.md).
 
 **Why run it as the main session?** Ordinary subagents can't start other agents, and they can't ask you questions directly. The orchestrator needs to do both, so it has to be the session you talk to, not a subagent called from another session.
 
-**Guard hooks need a trusted folder.** The QA agent's guard is a hook in its frontmatter, and Claude Code only runs a project agent's hooks after you accept the workspace trust dialog for this repo. Without that, QA still runs but nothing stops it writing outside `tests/qa/` and `docs/qa/`. The Code Reviewer, Test Author, Release, Release Reviewer, Operations, Requirements, Frontend Build and Backend Build agents have the same kind of guard (`.claude/hooks/role-guard.mjs`), each limited to its own folders; the Build agents' shell is also kept from deleting, pushing, rewriting git history and committing on `main`. `pnpm test:scripts` tests both guards.
+**Guard hooks need a trusted folder.** Every agent except the Orchestrator (which has no write tools) has a guard hook in its frontmatter: QA's is `.claude/hooks/qa-guard.mjs`, and the rest use `.claude/hooks/role-guard.mjs`, each limited to its own folders. The Build agents' shell is also kept from deleting, pushing, rewriting git history and using GitHub, Housekeeping's from deleting, force-pushing, pushing to `main`, tagging and merging pull requests, and the Build agents have a Stop hook that won't let them finish while typecheck, lint or tests fail. Claude Code only runs a project agent's hooks after you accept the workspace trust dialog for this repo; without that, the agents still run but nothing enforces these limits. The full list is in [What the hooks enforce](checkpoints.md#what-the-hooks-enforce).
 
 You can also call a specialist on its own from a normal `claude` session in this repo, for example "use the ux agent to map the onboarding flow", then "use the design-systems agent to spec the onboarding components", then "use the ui agent to design the onboarding screens", then "use the frontend-build agent to implement the onboarding screens", then "use the qa agent to review the onboarding work".
 
@@ -87,6 +87,8 @@ The Orchestrator delegates by role, not by name. It picks whichever available ag
 | `docs/qa/<feature>/reviews/` | QA | Each review: verdict, the run it relied on, and the issues table with owners. QA replies to the Orchestrator with a five-line summary and the report's path; the Orchestrator routes each issue to the owning agent. |
 | `docs/requirements/<feature>/` | Requirements | `README.md`, `functional.md`, `non-functional.md`, `user-stories.md` and `traceability.md` (requirement to design, code and test). See [`docs/requirements/README.md`](../requirements/README.md). |
 | `docs/architecture/overview.md`, `docs/adr/` | Architect | The system overview and one decision record per technical choice. On a new project, ADR 0001 records the stack. |
+| `docs/architecture/<feature>/milestones.md` | Architect | The build split into milestones, in dependency order, each with its owner and "done means" ([Milestones](checkpoints.md#milestones)). |
+| `docs/build/<feature>/milestones.md` | Frontend Build and Backend Build | One row per finished milestone, with the checks run and their result. |
 | `e2e/` (not `e2e/runs/`) | Test Author | The end-to-end acceptance suite. `e2e/runs/` is written by the runner. |
 | `docs/reviews/<phase>/` | Reviewers and other agents | One report per agent run, `NN-<role>-<task>.md`. |
 | `CHANGELOG.md`, `docs/releases/` | Release | The changelog and one release-notes file per version. |

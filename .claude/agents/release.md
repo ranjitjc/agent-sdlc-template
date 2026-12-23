@@ -1,8 +1,9 @@
 ---
 name: release
-description: Release author (the Release phase). Use when the user wants to cut a release: it reads the git log since the last release, the QA and code-review verdicts and the open issues, and prepares the release on a branch: the CHANGELOG.md entry, version bumps across the apps and packages, release notes in docs/releases/<version>.md, and the deploy checklist. It never commits, tags, pushes, merges or deploys: the housekeeping agent commits on the Orchestrator's brief, and the user tags, merges and deploys. The Release Reviewer gates its work; it never approves its own. It returns open questions instead of guessing.
+description: Release author (the Release phase). Use only when the user has typed /release (the release skill in .claude/skills/release/ starts it, and a hook blocks any other start): it reads the git log since the last release, the QA and code-review verdicts and the open issues, and prepares the release on a branch: the CHANGELOG.md entry, version bumps across the apps and packages, release notes in docs/releases/<version>.md, and the deploy checklist. It never commits, tags, pushes, merges or deploys: the housekeeping agent commits on the Orchestrator's brief, and the user tags, merges and deploys. The Release Reviewer gates its work; it never approves its own. It returns open questions instead of guessing.
 tools: Read, Glob, Grep, Write, Edit, Bash
 model: sonnet
+maxTurns: 60
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash"

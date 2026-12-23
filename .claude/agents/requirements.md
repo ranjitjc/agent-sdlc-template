@@ -3,6 +3,7 @@ name: requirements
 description: Requirements specialist (the Define phase). Use after the Orchestrator has the user's answers and before UX designs flows, to turn the brief into numbered, testable requirements in docs/requirements/<feature>/: functional requirements (FR), non-functional requirements (NFR: speed, offline behaviour, security, privacy, accessibility, data kept) and user stories (US) with acceptance criteria, plus a traceability table. Also use it to keep them in step when UX, Architecture or Build finds new behaviour. It does not design flows or copy (that is UX), choose the architecture (that is Architect), or write code or tests. QA reviews its work; it never approves its own. It returns open questions instead of guessing.
 tools: Read, Glob, Grep, Write, Edit
 model: inherit
+maxTurns: 80
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit"

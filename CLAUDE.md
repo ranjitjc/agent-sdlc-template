@@ -27,6 +27,9 @@ CI (`.github/workflows/ci.yml`) runs all of these on every pull request.
 
 ## Rules
 
+- **The user signs off at checkpoints.** The plan (with its tier: Small, Standard or Risky), the requirements, the ADRs and milestones before code, and each milestone. Showing the user is not their yes. See `docs/guides/checkpoints.md`.
+- **Build one milestone at a time, tests first.** Each milestone leaves the repo building and tested.
+- **Only the user starts a release,** by typing `/release`.
 - **Never commit or push to `main`.** Work on a branch; every change reaches `main` through a pull request that the user merges.
 - **One owner per folder.** Each agent writes only where its file says (`docs/guides/agents.md`, "The agents" and "Where the work goes"). Report a problem in someone else's work and name its owner; don't fix it yourself. `docs/design-system/` has one writer: the Design Systems agent.
 - **Build is two agents.** `frontend-build` and `backend-build` each own the folders listed for them in `.claude/hooks/layout.json` (by default the web app and the design-system package for frontend; the API, the shared package, `scripts/` and CI for backend). Where a doc says "Build", it means whichever of the two owns that code.

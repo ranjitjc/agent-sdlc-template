@@ -3,6 +3,7 @@ name: code-reviewer
 description: Independent code and architecture reviewer. Use after Frontend Build or Backend Build finishes a change and before QA's review, to review the diff for correctness, security, tests and fit with the ADRs and requirements; and after Architect writes or changes an ADR, before Build builds on it. It reruns the build and the tests itself rather than trusting the author's numbers. It returns APPROVED or CHANGES NEEDED with each finding's file, line, severity and owner. It never edits the code or docs it reviews (a guard hook enforces this), and it never reviews work it wrote.
 tools: Read, Glob, Grep, Write, Bash
 model: inherit
+maxTurns: 80
 hooks:
   PreToolUse:
     - matcher: "Write|Edit|MultiEdit|NotebookEdit|Bash"

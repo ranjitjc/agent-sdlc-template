@@ -1,7 +1,24 @@
 {
   "permissions": {
     "deny": [
-      "Read(/docs/qa/**/results.json)"
+      "Read(/docs/qa/**/results.json)",
+      "Read(**/.env)",
+      "Read(**/.env.local)",
+      "Read(**/.env.test)",
+      "Read(**/.env.staging)",
+      "Read(**/.env.production)",
+      "Read(**/.env.development)",
+      "Read(**/.env.ci)",
+      "Read(**/.env.*.local)",
+      "Edit(**/.env)",
+      "Edit(**/.env.local)",
+      "Edit(**/.env.test)",
+      "Edit(**/.env.staging)",
+      "Edit(**/.env.production)",
+      "Edit(**/.env.development)",
+      "Edit(**/.env.ci)",
+      "Edit(**/.env.*.local)",
+      "Edit(/.claude/state/**)"
     ]
   },
   "hooks": {
@@ -9,12 +26,14 @@
       { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "UserPromptSubmit": [
+      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-gate.mjs\" mark" }] },
       { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "SubagentStart": [
       { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "PreToolUse": [
+      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-gate.mjs\" check" }] },
       { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "PostToolUse": [

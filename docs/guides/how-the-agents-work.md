@@ -1,6 +1,6 @@
 # How the agents work together
 
-> Part of [The agent team](agents.md). Three diagrams: one step in detail, the whole life cycle, and who decides what. GitHub draws them from the Mermaid code below.
+> Part of [The agent team](agents.md). Three diagrams: one step in detail, the whole life cycle, and who decides what. GitHub draws them from the Mermaid code below. Where you sign off is drawn in [Checkpoints, milestones and guards](checkpoints.md).
 
 ## Contents
 
@@ -59,7 +59,7 @@ flowchart TD
         cr2{{"Code Reviewer"}} --> qa2{{"QA"}}
     end
     subgraph Release
-        rel["Release"] --> rr{{"Release Reviewer: GO or NO-GO"}} --> merge(["You tag and merge"])
+        start(["You type /release"]) --> rel["Release"] --> rr{{"Release Reviewer: GO or NO-GO"}} --> merge(["You tag and merge"])
     end
     subgraph Operate
         ops["Operations, on a schedule"]
@@ -70,7 +70,7 @@ flowchart TD
     cr1 --> be
     fe --> cr2
     ta --> cr2
-    qa2 --> rel
+    qa2 --> start
     merge --> ops
     ops -. "findings" .-> orch(["Orchestrator"])
     orch -. "new work" .-> req
@@ -78,21 +78,23 @@ flowchart TD
     classDef writer fill:#EEEDFE,stroke:#534AB7,color:#3C3489
     classDef you fill:#EFEFEF,stroke:#5E5E5E,color:#444444
     class req,ux,ds,ui,arch,be,fe,ta,rel,ops writer
-    class merge,orch you
+    class merge,orch,start you
 ```
 
 Backend Build settles the API and the shared package first, then Frontend Build and Test Author run side by side; a change on one side only skips the other, and none of them writes another's files. Housekeeping (on Haiku) does the branch, commit, push and pull-request chores when the Orchestrator asks.
 
 ## How decisions are made
 
-Each question goes to the cheapest place that can answer it: the plan or the files first, then you. Every review that fails sends batched fixes back to the owner, and the work comes round again.
+Each question goes to the cheapest place that can answer it: the plan or the files first, then you. Every review that fails sends batched fixes back to the owner, and the work comes round again. Nothing starts until you approve the plan, and the work stops at each of your checkpoints.
 
 ```mermaid
 flowchart TD
     ask(["You ask for a change"]) --> unclear{"Anything unclear?"}
     unclear -- "Yes" --> batch["Orchestrator asks you, in one batch"] --> plan
-    unclear -- "No" --> plan["Orchestrator plans the phases"]
-    plan --> phase{"Does the next phase apply?"}
+    unclear -- "No" --> plan["Orchestrator picks the tier and plans the phases"]
+    plan --> okplan{"You approve the plan?"}
+    okplan -- "Changes" --> plan
+    okplan -- "Yes" --> phase{"Does the next phase apply?"}
     phase -- "No" --> skip["Skip it and say so"] --> phase
     phase -- "Yes" --> brief["Brief the owner of the work"]
     brief --> blocked{"Owner blocked or unsure?"}
@@ -102,7 +104,11 @@ flowchart TD
     blocked -- "No" --> report["Owner writes the work and a report"]
     report --> review{"Reviewer passes it?"}
     review -- "Changes" --> fixes["Fixes batched by owner"] --> brief
-    review -- "Pass" --> isrel{"Was that the Release phase?"}
+    review -- "Pass" --> gate{"A checkpoint of yours here?"}
+    gate -- "Yes" --> signoff{"You sign off?"}
+    signoff -- "Changes" --> fixes
+    signoff -- "Yes" --> isrel
+    gate -- "No" --> isrel{"Was that the Release phase?"}
     isrel -- "No" --> phase
     isrel -- "Yes, GO" --> merge(["You tag and merge"])
     merge --> ops["Operations checks on a schedule"]
@@ -116,16 +122,19 @@ flowchart TD
 | Decision | Who makes it | Who checks it |
 | --- | --- | --- |
 | Goal, scope, stack, budget | You, asked by the Orchestrator | |
-| Order of work, which phases to skip | Orchestrator | You see the plan first |
+| Tier, order of work, which phases to skip | Orchestrator | You approve the plan |
+| The acceptance criteria and edge cases | Requirements | QA, then you approve them |
+| The milestones | Architect | You approve them with the ADRs, before code |
 | What the feature must do (FR, NFR, user stories) | Requirements | QA |
 | Flows, states and copy | UX | QA |
 | Tokens, components and their rules | Design Systems | QA |
 | How each screen looks | UI | Design Systems, then QA |
-| A new library, data store, protocol or security approach | Architect, in an ADR | Code Reviewer |
+| A new library, data store, protocol or security approach | Architect, in an ADR | Code Reviewer, then you |
 | The server, the API and the shared rules in code | Backend Build, following the ADRs and the feature's contract | Code Reviewer, then QA |
 | How the screens and components meet the design | Frontend Build | Code Reviewer, then QA |
 | What "it works" means in a test | Test Author, from the requirements | Code Reviewer, then QA |
 | Pass or changes | The reviewer for that phase | |
+| When to cut a release | You, by typing `/release` | |
 | Ship or not | Release Reviewer, GO or NO-GO | You |
 | Merge, tag, deploy, delete anything | You | |
 

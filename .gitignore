@@ -25,3 +25,6 @@ playwright/.cache/
 # locally only; everything else in a run folder is committed
 e2e/runs/*/artifacts/
 e2e/runs/*/report/data/
+
+# Release gate marker (.claude/hooks/release-gate.mjs): local only
+.claude/state/
