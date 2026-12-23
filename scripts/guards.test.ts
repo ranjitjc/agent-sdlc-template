@@ -2,7 +2,7 @@
 // with the tool call as JSON on stdin, and must exit 0 (allowed) or 2 (blocked).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
@@ -321,6 +321,291 @@ describe('checks-before-done', () => {
   });
 });
 
+describe('checks-before-done: untracked files and the loop guard', () => {
+  it('counts an untracked path only when it is real code', () => {
+    assert.deepEqual(changedCode('?? tests/qa/docs/shots/phone-blocked-option.jpg\n'), []);
+    assert.deepEqual(
+      changedCode('?? tests/qa/notes.md\n?? scratch.txt\n?? apps/phone/logo.png\n'),
+      [],
+    );
+    assert.deepEqual(changedCode('?? apps/phone/src/new.tsx\n?? e2e/specs/a.spec.ts\n'), [
+      'apps/phone/src/new.tsx',
+      'e2e/specs/a.spec.ts',
+    ]);
+    assert.deepEqual(
+      changedCode('?? packages/orders/src/x.mjs\n?? scripts/y.ts\n?? tests/qa/z.js\n'),
+      ['packages/orders/src/x.mjs', 'scripts/y.ts', 'tests/qa/z.js'],
+    );
+  });
+  it('still counts every tracked change outside docs/', () => {
+    assert.deepEqual(changedCode(' M README.md\nA  package.json\n'), ['README.md', 'package.json']);
+  });
+
+  // A throwaway git repo with one untracked source file and no package.json, so `pnpm
+  // typecheck` fails: without the guard the hook blocks (2); with stop_hook_active it must not.
+  const stop = (input: object) => {
+    const dir = mkdtempSync(join(tmpdir(), 'stop-hook-'));
+    spawnSync('git', ['init', '-q'], { cwd: dir });
+    mkdirSync(join(dir, 'apps'), { recursive: true });
+    writeFileSync(join(dir, 'apps', 'x.ts'), 'export {};\n');
+    return spawnSync(process.execPath, [resolve(root, '.claude/hooks/checks-before-done.mjs')], {
+      input: JSON.stringify({ cwd: dir, ...input }),
+      encoding: 'utf8',
+    }).status;
+  };
+  it('blocks a failing run once, then lets the agent finish when stop_hook_active is true', () => {
+    assert.equal(stop({ stop_hook_active: false }), 2);
+    assert.equal(stop({ stop_hook_active: true }), 0);
+  });
+});
+
+describe('housekeeping guard: heredocs, merge and settings', () => {
+  const as = (command: string) => run(roleGuard, ['housekeeping'], bash(command));
+  const body =
+    'Finding: git restore and gh issue are blocked; a -> b; git push origin main is not allowed.';
+
+  it('ignores heredoc body text but still checks the redirect target', () => {
+    assert.equal(
+      as(`cat <<'EOF' > /tmp/body.md\n${body}\nEOF\ngh pr create --body-file /tmp/body.md`),
+      0,
+    );
+    assert.equal(
+      as(`cat <<EOF > /tmp/body.md && gh pr create --body-file /tmp/body.md\n${body}\nEOF`),
+      0,
+    );
+    assert.equal(
+      as(`cat <<-EOF > /tmp/body.md\n\t${body}\n\tEOF\ngh pr create --body-file /tmp/body.md`),
+      0,
+    );
+    assert.equal(as(`cat <<'EOF' > docs/x.md\n${body}\nEOF`), 2);
+    assert.equal(as(`cat <<'EOF'\nline with a -> b and > notes.md\nEOF`), 0);
+  });
+  it('cannot be used to smuggle a real command after the terminator', () => {
+    assert.equal(as(`cat <<EOF > /tmp/f\nbody\nEOF\ngit push origin main`), 2);
+    assert.equal(as(`cat <<'EOF' > /tmp/f\nbody\nEOF\ngit restore .`), 2);
+    assert.equal(as(`cat <<-EOF > /tmp/f\n\tbody\n\tEOF\ngh issue close 1`), 2);
+    assert.equal(as(`cat <<'EOF' > /tmp/f\nbody\nEOF\necho x > README.md`), 2);
+    // a terminator indented without <<- does not end the heredoc, but nothing runs after it
+    // (fail closed: no terminator means the body is checked as part of the command)
+    assert.equal(as(`cat <<EOF > /tmp/f\nbody\n  EOF\ngit push origin main`), 2);
+    // <<EOF inside quotes is not a heredoc, so the next line is a real command
+    assert.equal(as(`echo "<<EOF"\ngit push origin main\nEOF`), 2);
+    // an unquoted heredoc expands $( ) and backticks, so those lines stay checked
+    assert.equal(as(`cat <<EOF > /tmp/f\n$(git push origin main)\nEOF`), 2);
+    assert.equal(as(`cat <<'EOF' > /tmp/f\n$(git push origin main)\nEOF`), 0);
+  });
+  it('still blocks the real commands', () => {
+    assert.equal(as('git restore .'), 2);
+    assert.equal(as('git restore --staged x'), 2);
+    assert.equal(as('gh issue close 1'), 2);
+    assert.equal(as('cat <<EOF > docs/x.md'), 2);
+  });
+
+  it('allows only a fast-forward-only pull', () => {
+    for (const command of [
+      'git pull --ff-only',
+      'git pull --ff-only origin main',
+      'git pull --ff-only origin claude/sdlc-gap-fixes',
+      'git -C . pull --ff-only origin main',
+      'git --no-pager pull --ff-only',
+    ]) {
+      assert.equal(as(command), 0, command);
+    }
+    for (const command of [
+      'git pull',
+      'git pull origin main',
+      'git pull --rebase',
+      'git pull --ff-only --rebase',
+      'git pull --rebase --ff-only',
+      'git pull --no-ff',
+      'git pull --squash',
+      'git pull --ff',
+      'git pull --no-ff --ff-only',
+      'git pull --ff-only origin main extra',
+      'git pull --ff-only --no-rebase origin main',
+      'git pull --ff-only -s ours',
+      'git pull --ff-only --strategy-option=theirs',
+      'git pull --ff-only origin -f',
+      'git pull --ff-only origin main && git pull',
+      'git pull --ff-only origin main; git pull --rebase',
+      'echo $(git pull)',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+  });
+
+  it('limits git merge to --no-ff of a worktree-<name> branch', () => {
+    for (const command of [
+      'git merge --no-ff worktree-agent-a1b2c3',
+      'git merge --no-ff --no-edit worktree-agent-a1b2c3',
+      'git merge --no-ff worktree-feature-x',
+      'git merge --no-ff --no-edit worktree-my.name_2',
+      'git merge --abort',
+    ]) {
+      assert.equal(as(command), 0, command);
+    }
+    for (const command of [
+      'git merge --no-ff worktree-',
+      'git merge --no-ff worktree-x --strategy-option theirs',
+      'git merge --no-ff worktree-x -Xtheirs',
+      'git merge --no-ff worktree-x main',
+      'git merge --no-ff worktree-x/y',
+      'git merge --no-ff worktree--x --squash',
+      'git merge --no-ff --no-edit --squash worktree-x',
+      'git merge --no-ff mytree-x',
+      'git merge --no-ff -worktree-x',
+      'git merge --no-ff worktree',
+      'git merge main',
+      'git merge origin/main',
+      'git merge --no-ff main',
+      'git merge --squash worktree-agent-a1b2c3',
+      'git merge worktree-agent-a1b2c3',
+      'git merge --ff-only worktree-agent-a1b2c3',
+      'git merge --no-ff claude/other-branch',
+      'git merge --no-ff worktree-agent-a1 main',
+      'git -C . merge main',
+      'git status && git merge main',
+      'echo $(git merge main)',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('git merge-base main HEAD'), 0);
+  });
+
+  it('keeps a heredoc body checked when an interpreter reads it', () => {
+    for (const receiver of [
+      "sh <<'EOF'",
+      'bash <<EOF',
+      'zsh <<EOF',
+      'eval <<EOF',
+      'source /dev/stdin <<EOF',
+      'python3 <<EOF',
+      'node <<EOF',
+      'xargs -I{} sh -c {} <<EOF',
+      'cat <<EOF | sh',
+      'cat <<EOF | bash -s',
+    ]) {
+      assert.equal(as(`${receiver}\ngit push origin main\nEOF`), 2, receiver);
+    }
+    assert.equal(as(`bash <<EOF\ngh issue close 1\nEOF`), 2);
+  });
+  it('parses the heredoc delimiter as the shell does', () => {
+    const attack = (header: string, term: string, nl = '\n') =>
+      as(`${header}${nl}b${nl}${term}${nl}git push origin main`);
+    assert.equal(attack('cat <<EOF-x > /tmp/f', 'EOF-x'), 2);
+    assert.equal(attack('cat <<EOF. > /tmp/f', 'EOF.'), 2);
+    assert.equal(attack('cat <<E"O"F > /tmp/f', 'EOF'), 2);
+    assert.equal(attack("cat <<E'O'F > /tmp/f", 'EOF'), 2);
+    assert.equal(attack('cat <<EOF > /tmp/f', 'EOF', '\r\n'), 2);
+    // no terminator: the rest is the body, and it is checked
+    assert.equal(as(`cat <<EOF > /tmp/f\ngit push origin main`), 2);
+    assert.equal(as(`cat <<EOF > /tmp/f\nb\nEOFX\ngit push origin main\nEOFX`), 2);
+    // honest hyphen, dot, quoted and spaced delimiters are plain text and stay allowed
+    for (const [header, term] of [
+      ['cat <<END-OF-BODY > /tmp/f', 'END-OF-BODY'],
+      ['cat <<"EOF" > /tmp/f', 'EOF'],
+      ['cat << EOF > /tmp/f', 'EOF'],
+      ['cat <<E"O"F > /tmp/f', 'EOF'],
+    ]) {
+      assert.equal(as(`${header}\n${body}\n${term}\ngh pr create --body-file /tmp/f`), 0, header);
+    }
+  });
+  it('keeps multi-line substitutions in an unquoted heredoc checked', () => {
+    assert.equal(as(`cat <<EOF > /tmp/f\n$(\ngit push origin main\n)\nEOF`), 2);
+    assert.equal(as('cat <<EOF > /tmp/f\n`\ngit push origin main\n`\nEOF'), 2);
+    assert.equal(as(`cat <<'EOF' > /tmp/f\n$(\ngit push origin main\n)\nEOF`), 0);
+  });
+  it('does not mistake a comment, arithmetic or $-quote for a heredoc', () => {
+    assert.equal(as(`echo hi # <<EOF\ngit push origin main`), 2);
+    assert.equal(as(`echo $((1 << N))\ngit push origin main`), 2);
+    assert.equal(as(`echo $'a\\'b <<EOF'\ngit push origin main`), 2);
+    assert.equal(as(`echo hi # <<EOF`), 0);
+    assert.equal(as(`echo $((1 << 2))`), 0);
+  });
+  it('allows tee with a heredoc to a file outside the repo', () => {
+    assert.equal(as(`tee /tmp/body.md <<EOF\n${body}\nEOF`), 0);
+    assert.equal(as(`tee docs/x.md <<EOF\nb\nEOF`), 2);
+  });
+
+  it('blocks pushes and merges to main however the command is spelled', () => {
+    for (const command of [
+      'git push origin HEAD:refs/heads/main',
+      'git push origin refs/heads/main',
+      'git push origin "main"',
+      "git push origin 'main'",
+      'git push origin HEAD:"main"',
+      'git -C . push origin main',
+      'git -C. push origin main',
+      'git --no-pager push origin main',
+      'git -c user.name=x push origin main',
+      'git --git-dir=.git --work-tree=. push origin main',
+      'git push --all origin',
+      'git push --tags origin',
+      'git -C . reset --hard',
+      'git -c k=v rebase main',
+      'git --no-pager merge main',
+      'git -C. merge main',
+      'git -C . merge main',
+      'git -c k=v merge main',
+      'git --git-dir=.git merge main',
+      'git -C /other merge --no-ff worktree-agent-1',
+      'git pull origin main',
+      'git pull',
+      'git --no-pager pull origin main',
+      'git -C . pull --rebase',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    for (const command of [
+      'git push -u origin claude/maintenance',
+      'git push -u origin feature/main',
+      'git push origin main-fix',
+      'git push origin domain/maintain',
+      'git -C . push -u origin claude/x',
+      'git --no-pager log --oneline',
+      'git -C . status',
+    ]) {
+      assert.equal(as(command), 0, command);
+    }
+  });
+
+  it('settings.json denies each listed .env variant, leaves .env.example unlisted and has no ! entries', () => {
+    const deny: string[] = JSON.parse(readFileSync(resolve(root, '.claude/settings.json'), 'utf8'))
+      .permissions.deny;
+    const names = [
+      '.env',
+      '.env.local',
+      '.env.test',
+      '.env.staging',
+      '.env.production',
+      '.env.development',
+      '.env.ci',
+      '.env.*.local',
+    ];
+    for (const tool of ['Read', 'Edit'])
+      for (const name of names) assert.ok(deny.includes(`${tool}(**/${name})`), `${tool} ${name}`);
+    assert.deepEqual(
+      deny.filter((r) => r.includes('!')),
+      [],
+      'the permissions syntax has no negation',
+    );
+    // no deny entry's glob may match .env.example (deny always wins, so it would lock the file)
+    const globToRegExp = (g: string) =>
+      new RegExp(
+        '^' +
+          g
+            .replace(/^\*\*\//, '')
+            .replace(/[.+^${}()|[\]\\]/g, '\\$&')
+            .replace(/\*/g, '[^/]*') +
+          '$',
+      );
+    for (const rule of deny) {
+      const m = /^(?:Read|Edit)\((.*)\)$/.exec(rule);
+      if (m?.[1] !== undefined) assert.equal(globToRegExp(m[1]).test('.env.example'), false, rule);
+    }
+  });
+});
+
 describe('release-gate', () => {
   it('marks only a prompt you typed that starts with /release', () => {
     assert.equal(isReleasePrompt('/release 0.1.0'), true);
@@ -355,5 +640,166 @@ describe('release-gate', () => {
     mkdirSync(join(dir, '.claude', 'state'), { recursive: true });
     writeFileSync(join(dir, '.claude', 'state', 'release-requested'), '0\n');
     assert.equal(start('check', call), 2);
+  });
+});
+
+describe('housekeeping guard: final review round', () => {
+  const as = (command: string) => run(roleGuard, ['housekeeping'], bash(command));
+  const onBranch = (command: string, branch: string) =>
+    check('housekeeping', bash(command), root, branch);
+
+  it('blocks a merge and a bare or HEAD push while on main', () => {
+    for (const command of [
+      'git merge --no-ff worktree-x',
+      'git merge --no-ff --no-edit worktree-agent-1',
+      'git -C . merge --no-ff worktree-x',
+      'git push',
+      'git push origin',
+      'git push origin HEAD',
+      'git push -u origin HEAD',
+      'git push origin @',
+      'git status && git push',
+    ]) {
+      assert.notEqual(onBranch(command, 'main'), null, command);
+    }
+    // the same commands are fine on a feature branch
+    for (const command of [
+      'git merge --no-ff worktree-x',
+      'git push',
+      'git push origin',
+      'git push origin HEAD',
+      'git push -u origin HEAD',
+    ]) {
+      assert.equal(onBranch(command, 'claude/feature'), null, command);
+    }
+    // on main, housekeeping can still look, abort, fast-forward and push a named branch
+    for (const command of [
+      'git merge --abort',
+      'git pull --ff-only origin main',
+      'git push origin claude/feature',
+      'git status',
+    ]) {
+      assert.equal(onBranch(command, 'main'), null, command);
+    }
+  });
+  it('blocks switching to main in the same command as a merge or a push', () => {
+    for (const command of [
+      'git switch main && git merge --no-ff worktree-x',
+      'git checkout main; git merge --no-ff worktree-x',
+      'git checkout -f main && git push',
+      'git switch main\ngit push',
+      'git -C . switch main && git push origin HEAD',
+      'git switch master && git merge --no-ff worktree-x',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('git switch main'), 0);
+    assert.equal(as('git switch -c claude/x && git push -u origin claude/x'), 0);
+  });
+  it('treats combined short flags as force or delete', () => {
+    for (const command of [
+      'git push -fu origin claude/feature',
+      'git push -uf origin claude/feature',
+      'git push -ud origin claude/feature',
+      'git push --force-with-lease origin claude/feature',
+      'git push --mirror',
+      'git push origin --delete claude/feature',
+      'git push origin :claude/feature',
+      'git push origin +claude/feature',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('git push -u origin claude/feature'), 0);
+    assert.equal(as('git push origin domain/maintain'), 0);
+    assert.equal(as('git push origin claude/fix-d'), 0);
+  });
+  it('resolves every refspec whose destination is main', () => {
+    for (const command of [
+      'git push origin HEAD:heads/main',
+      'git push origin HEAD:refs/heads/main',
+      'git push origin heads/main',
+      'git push origin +x:main',
+      'git push origin x:main',
+      'git push origin :main',
+      'git push origin --delete main',
+      'git push origin HEAD:master',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('git push origin HEAD:claude/feature'), 0);
+  });
+  it('blocks the long forms of branch delete, move and force', () => {
+    for (const command of [
+      'git branch --delete claude/feature',
+      'git branch --delete --force claude/feature',
+      'git branch --move a b',
+      'git branch -f main HEAD~5',
+      'git branch --force main HEAD~5',
+      'git branch -rd origin/x',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('git branch --show-current'), 0);
+    assert.equal(as('git branch -a'), 0);
+    assert.equal(as('git branch worktree-m main'), 0);
+  });
+  it('normalises a quoted command word, command, env and a backslash', () => {
+    for (const command of [
+      '"git" push origin main',
+      "'git' push origin main",
+      '\\git push origin main',
+      'command git push origin main',
+      'env git push origin main',
+      'git status && "git" push origin main',
+      '"git" merge main',
+      'command git branch -D x',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('"git" status'), 0);
+  });
+  it('blocks interpreters and indirection, not their names in text', () => {
+    for (const command of [
+      'sh /tmp/x',
+      'bash /tmp/x',
+      'zsh -c "git push origin main"',
+      'eval "git push origin main"',
+      'source /tmp/x',
+      '. /tmp/x',
+      'xargs git push',
+      'exec git push',
+      'python3 /tmp/x.py',
+      'node /tmp/x.js',
+      'perl /tmp/x.pl',
+      'ruby /tmp/x.rb',
+      'env sh /tmp/x',
+      'echo hi; sh /tmp/x',
+      'git status && bash /tmp/x',
+      'FOO=1 bash /tmp/x',
+      '"sh" /tmp/x',
+      'command bash /tmp/x',
+      'echo a | sh',
+      'echo $(sh /tmp/x)',
+      'echo ${x:-a;cat <<E}\ngit push origin main\nE}',
+      'bash -s \\\ncat <<E\ngit push origin main\nE',
+      'cat() { sh; }; cat <<E\ngit push origin main\nE',
+    ]) {
+      assert.equal(as(command), 2, command);
+    }
+    assert.equal(as('git commit -m "bump node and python versions, source of sh"'), 0);
+    assert.equal(as('gh pr create --title "Use bash and node" --body-file /tmp/body.md'), 0);
+    assert.equal(
+      as(
+        'cat <<EOF > /tmp/body.md\nrun sh and node here\nEOF\ngh pr create --body-file /tmp/body.md',
+      ),
+      0,
+    );
+    assert.equal(as('git log --oneline | tee /tmp/log.txt'), 0);
+  });
+  it('blocks git aliases and config that change what a command does', () => {
+    assert.equal(as('git -c alias.p=push p origin main'), 2);
+    assert.equal(as('git config alias.p push'), 2);
+    assert.equal(as('git -c core.sshCommand=x push origin claude/x'), 2);
+    assert.equal(as('git config user.name'), 0);
   });
 });
