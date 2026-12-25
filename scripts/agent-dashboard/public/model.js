@@ -4,7 +4,7 @@
 // its status, runs, counts, plan and log, the links between agents, and the overall
 // progress. Plain JavaScript so the browser can load it as is; the tests import it too.
 
-/** @typedef {{ ts: string, event: string, session?: string, agent?: string, agentId?: string, tool?: string, kind?: string, callId?: string, summary?: string, ms?: number, error?: string, interrupted?: boolean, child?: string, todos?: Todo[], message?: string, tokens?: number, reason?: string, source?: string, model?: string }} LogRecord */
+/** @typedef {{ ts: string, event: string, session?: string, agent?: string, agentId?: string, tool?: string, kind?: string, callId?: string, summary?: string, ms?: number, error?: string, interrupted?: boolean, child?: string, todos?: Todo[], message?: string, tokens?: number, reason?: string, source?: string, model?: string, host?: string, background?: boolean, subId?: string, finished?: boolean, failed?: boolean, returnOf?: string }} LogRecord */
 /** @typedef {{ text: string, status: 'pending' | 'in_progress' | 'completed' }} Todo */
 /** @typedef {{ name: string, model?: string, description?: string, file?: string }} AgentDef */
 /** @typedef {{ id: string, start: number, end?: number, status: 'running' | 'done' | 'error' | 'stopped', task?: string, parent?: string, message?: string, tokens?: number, error?: string }} Run */
@@ -81,6 +81,96 @@ export function sessionsOf(/** @type {LogRecord[]} */ records) {
   return [...sessions.values()].sort((a, b) => b.last - a.last);
 }
 
+/**
+ * Devin CLI's hooks carry no agent name or id, and Devin has no subagent start or stop
+ * events: a subagent's calls arrive as if the main session made them. This rewrites Devin's
+ * records (host: 'devin') into the shape the rest of buildState reads. While a foreground
+ * run_subagent call is open its caller is waiting, so every call made meanwhile is the
+ * subagent's. A background subagent's own calls can't be told apart from its caller's and
+ * stay with the caller; its start comes from run_subagent and its finish from read_subagent.
+ * Other records pass through as they are. `records` must be in time order.
+ * @param {LogRecord[]} records
+ * @returns {LogRecord[]}
+ */
+export function fromDevin(records) {
+  /** @typedef {{ agent?: string, agentId?: string }} Who */
+  /** @type {LogRecord[]} */
+  const out = [];
+  /** @type {Map<string, { callId?: string, agent: string, agentId: string }[]>} open foreground subagents, by session */
+  const stacks = new Map();
+  /** @type {Map<string, Who>} who made each call, by call id */
+  const owner = new Map();
+  /** @type {Map<string, { agent: string, agentId: string }>} background subagents by their run_subagent call id, then by `${session} ${agent id}` */
+  const background = new Map();
+
+  for (const r of records) {
+    if (r.host !== 'devin') {
+      out.push(r);
+      continue;
+    }
+    const key = r.session ?? '';
+    const stack = stacks.get(key) ?? [];
+    stacks.set(key, stack);
+    const top = stack.at(-1);
+    // The foreground subagent's own turn end: its run ends with the run_subagent result.
+    if (r.event === 'Stop' && top) continue;
+    const post = r.event === 'PostToolUse' || r.event === 'PostToolUseFailure';
+    /** @type {Who} */
+    const who =
+      (post && r.callId ? owner.get(r.callId) : undefined) ??
+      (top ? { agent: top.agent, agentId: top.agentId } : { agent: r.agent, agentId: r.agentId });
+    /** @type {LogRecord} */
+    const rec = { ...r, agent: who.agent, agentId: who.agentId };
+    const at = { ts: r.ts, session: r.session, host: r.host };
+
+    if (r.event === 'PreToolUse') {
+      if (r.callId) owner.set(r.callId, who);
+      out.push(rec);
+      if (r.tool === 'run_subagent' && r.child) {
+        const child = { agent: r.child, agentId: `devin-${r.callId ?? out.length}` };
+        out.push({ ...at, event: 'SubagentStart', ...child });
+        if (!r.background) stack.push({ callId: r.callId, ...child });
+        else if (r.callId) background.set(r.callId, child);
+      }
+      continue;
+    }
+    if (post && r.tool === 'run_subagent') {
+      const i = stack.findIndex((s) => s.callId === r.callId);
+      const started = r.callId ? background.get(r.callId) : undefined;
+      if (i !== -1) {
+        const [child] = stack.splice(i, 1);
+        const failed = r.failed || r.event === 'PostToolUseFailure';
+        out.push({
+          ...at,
+          event: 'SubagentStop',
+          ...child,
+          message: r.message,
+          error: failed ? (r.error ?? r.message ?? 'failed') : undefined,
+        });
+      } else if (started && r.subId && r.callId) {
+        background.delete(r.callId);
+        background.set(`${key} ${r.subId}`, started);
+      }
+    }
+    if (post && r.tool === 'read_subagent' && r.finished && r.subId) {
+      const child = background.get(`${key} ${r.subId}`);
+      if (child) {
+        background.delete(`${key} ${r.subId}`);
+        out.push({
+          ...at,
+          event: 'SubagentStop',
+          ...child,
+          message: r.message,
+          error: r.failed ? (r.message ?? 'failed') : undefined,
+        });
+        rec.returnOf = child.agentId;
+      }
+    }
+    out.push(rec);
+  }
+  return out;
+}
+
 function phaseOf(/** @type {string} */ name) {
   return /** @type {Record<string, string>} */ (AGENT_PHASE)[name] ?? 'Other';
 }
@@ -122,10 +212,12 @@ function newAgent(/** @type {string} */ name, /** @type {AgentDef | undefined} *
 export function buildState(records, defs = [], options = {}) {
   const now = options.now ?? Date.now();
   const session = options.session ?? sessionsOf(records)[0]?.id ?? 'all';
-  const events = (session === 'all' ? records : records.filter((r) => r.session === session))
+  const sorted = (session === 'all' ? records : records.filter((r) => r.session === session))
     .map((r, i) => ({ r, i, t: Date.parse(r.ts) }))
     .filter((x) => !Number.isNaN(x.t))
-    .sort((a, b) => a.t - b.t || a.i - b.i);
+    .sort((a, b) => a.t - b.t || a.i - b.i)
+    .map((x) => x.r);
+  const events = fromDevin(sorted).map((r) => ({ r, t: Date.parse(r.ts) }));
 
   /** @type {Map<string, AgentState>} */
   const agents = new Map();
@@ -189,7 +281,8 @@ export function buildState(records, defs = [], options = {}) {
         const found = r.agentId ? subRuns.get(r.agentId) : undefined;
         if (!found || found.run.end) break; // an internal agent, or a stop already counted
         found.run.end = t;
-        found.run.status = 'done';
+        found.run.status = r.error ? 'error' : 'done';
+        found.run.error = r.error;
         found.run.message = r.message;
         found.run.tokens = r.tokens;
         a.lastMessage = r.message ?? a.lastMessage;
@@ -259,10 +352,15 @@ export function buildState(records, defs = [], options = {}) {
         if (r.callId) a.pending.delete(r.callId);
         if (r.kind === 'edit' && r.summary) a.files.add(r.summary);
         if (r.todos) a.todos = r.todos;
-        if (r.tool === 'Agent' || r.tool === 'Task') {
+        // Devin's run_subagent returns at once for a background subagent: it reports back
+        // later, through the read_subagent call that fromDevin marks with returnOf.
+        const reports =
+          r.tool === 'Agent' || r.tool === 'Task' || (r.tool === 'run_subagent' && r.finished);
+        if (reports || r.returnOf) {
           const spawn = spawns.find((s) => s.callId && s.callId === r.callId);
-          const child = spawn?.agentId ? subRuns.get(spawn.agentId) : undefined;
-          if (spawn && child) {
+          const childId = r.returnOf ?? spawn?.agentId;
+          const child = childId ? subRuns.get(childId) : undefined;
+          if (child) {
             links.push({
               from: child.agent.name,
               to: a.name,
@@ -427,7 +525,7 @@ function verb(/** @type {LogRecord} */ r) {
     case 'web':
       return r.tool === 'WebSearch' ? 'search the web for' : 'fetch';
     case 'agent':
-      return 'start agent';
+      return r.tool === 'read_subagent' ? 'check on agent' : 'start agent';
     case 'plan':
       return 'update plan:';
     case 'ask':

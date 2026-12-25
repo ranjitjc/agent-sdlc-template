@@ -1,5 +1,5 @@
 {
-  "name": "agent-sdlc-template",
+  "name": "adlc-template-app",
   "private": true,
   "description": "A new project run by a team of Claude Code agents across the whole life cycle. Rename this package for your project.",
   "license": "Apache-2.0",

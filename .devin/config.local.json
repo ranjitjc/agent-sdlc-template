@@ -1,0 +1,40 @@
+{
+  "permissions": {
+    "allow": [
+      "Exec(pnpm)",
+      "Exec(node)",
+      "Exec(git remote)",
+      "Exec(git check-ignore)",
+      "Exec(mkdir)",
+      "Exec(git diff)",
+      "Exec(git add)",
+      "Exec(command)",
+      "Exec(tvly extract)",
+      "Exec(jq)",
+      "Exec(true)",
+      "Exec(curl)",
+      "Exec(dotnet)",
+      "Exec(printf)",
+      "Exec(python3)",
+      "Exec(nl)",
+      "Exec(\u0004)",
+      "Exec(ls)",
+      "Exec(kill)",
+      "Exec(awk)",
+      "Exec(timeout)",
+      "Exec(sleep)",
+      "Exec(git worktree)",
+      "Exec(PATH=\"$HOME/.nvm/versions/node/v22.24.0/bin:$PATH\" pnpm typecheck)",
+      "Exec(PATH=\"$HOME/.nvm/versions/node/v22.24.0/bin:$PATH\" pnpm lint)",
+      "Exec(PATH=\"$HOME/.nvm/versions/node/v22.24.0/bin:$PATH\" pnpm build)",
+      "Exec(PATH=\"$HOME/.nvm/versions/node/v22.24.0/bin:$PATH\" pnpm test)",
+      "Exec(rg)",
+      "Exec(exit)",
+      "Exec(cat)",
+      "Exec(time pnpm)",
+      "Exec(sed)",
+      "Exec(date)",
+      "Exec(diff)"
+    ]
+  }
+}

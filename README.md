@@ -23,6 +23,8 @@ Needs Node.js 22 (`nvm use`) and pnpm 12 (`corepack enable`).
    claude --agent orchestrator
    ```
 
+   Devin CLI can use the equivalent project subagents in [`.devin/agents/`](.devin/agents/). Start it with `devin` and ask for the `orchestrator` profile. The Devin profiles preserve the same role boundaries and point to the canonical role instructions in [`.claude/agents/`](.claude/agents/).
+
    On a new project the Orchestrator settles the stack with you first. Then set which folders each Build agent owns in [`.claude/hooks/layout.json`](.claude/hooks/layout.json) (see [Set the layout](docs/guides/agents.md#set-the-layout)).
 
 5. In another terminal, watch the agents: `pnpm agents:dashboard`, then open http://localhost:4317.
@@ -47,7 +49,7 @@ All in [`.claude/agents/`](.claude/agents/). Each one's full role, and the folde
 | [Release](.claude/agents/release.md) | Release | Changelog, release notes, versions and a rollback plan |
 | [Release Reviewer](.claude/agents/release-reviewer.md) | Release | Eight-check release gate: GO or NO-GO |
 | [Operations](.claude/agents/operations.md) | Operate | Dependency scans, issues, runbook and incident reports |
-| [Housekeeping](.claude/agents/housekeeping.md) | Any | Branch, commit, push and pull-request chores on Haiku |
+| [Housekeeping](.claude/agents/housekeeping.md) | Any | Branch, commit, push and pull-request chores on Haiku, and saving the Orchestrator's briefs and tracker |
 
 ## The life cycle
 

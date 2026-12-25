@@ -23,39 +23,39 @@
   },
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-gate.mjs\" mark" }] },
-      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-gate.mjs\" mark" }] },
+      { "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "SubagentStart": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "PreToolUse": [
-      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-gate.mjs\" check" }] },
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "matcher": "Agent|Task", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/release-gate.mjs\" check" }] },
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "PostToolUse": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "Notification": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "SubagentStop": [
-      { "matcher": "*", "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "StopFailure": [
-      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ],
     "SessionEnd": [
-      { "hooks": [{ "type": "command", "command": "node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
+      { "hooks": [{ "type": "command", "command": "[ -n \"$DEVIN_PROJECT_DIR\" ] || node \"$CLAUDE_PROJECT_DIR/.claude/hooks/activity-log.mjs\"", "async": true }] }
     ]
   }
 }
