@@ -8,6 +8,8 @@
 //     When anything starts the release agent, it blocks the call (exit code 2) unless you
 //     typed /release in the last 6 hours.
 //
+// .devin/config.json runs the same two hooks for Devin CLI, on its run_subagent call.
+//
 // Only your own prompt can write the marker: the model never types a user prompt, and a
 // deny rule in settings.json keeps Write and Edit out of .claude/state/. Like the other
 // guards, it stops mistakes; it is not a security boundary.
@@ -33,7 +35,9 @@ const isMain = process.argv[1] && resolve(process.argv[1]) === resolve(new URL(i
 if (isMain) {
   const mode = process.argv[2];
   const input = JSON.parse(readFileSync(0, 'utf8') || '{}');
-  const root = process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd();
+  // Claude Code sets CLAUDE_PROJECT_DIR; Devin CLI (.devin/config.json) sets DEVIN_PROJECT_DIR.
+  const root =
+    process.env.CLAUDE_PROJECT_DIR || process.env.DEVIN_PROJECT_DIR || input.cwd || process.cwd();
   const marker = join(root, '.claude', 'state', 'release-requested');
   if (mode === 'mark') {
     if (isReleasePrompt(input.prompt)) {
@@ -49,7 +53,8 @@ if (isMain) {
     } catch {
       // no marker: /release hasn't been typed
     }
-    const reason = checkStart(input.tool_input?.subagent_type, markedAt);
+    // Claude Code's Agent call names the agent in subagent_type, Devin's run_subagent in profile.
+    const reason = checkStart(input.tool_input?.subagent_type ?? input.tool_input?.profile, markedAt);
     if (reason) {
       process.stderr.write(`Blocked by the release gate: ${reason}\n`);
       process.exit(2);

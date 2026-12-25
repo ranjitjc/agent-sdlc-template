@@ -2,7 +2,7 @@
 // with the tool call as JSON on stdin, and must exit 0 (allowed) or 2 (blocked).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
@@ -288,6 +288,37 @@ describe('role-guard', () => {
     assert.equal(as('housekeeping', write('README.md')), 2);
     const commit = { tool_name: 'Bash', tool_input: { command: 'git commit -m "x"' } };
     assert.equal(check('housekeeping', commit, root, 'main') !== null, true);
+  });
+
+  it("lets Housekeeping save only the Orchestrator's agent briefs and progress tracker", () => {
+    const edit = (file_path: string): Call => ({
+      tool_name: 'Edit',
+      tool_input: { file_path, old_string: 'a', new_string: 'b' },
+    });
+    for (const path of [
+      'docs/briefs/sign-up/agents/01-requirements-define.md',
+      'docs/briefs/sign-up/agents/12-frontend-build-m2.md',
+      'docs/briefs/sign-up/progress.md',
+      `${root}/docs/briefs/pr30-port/progress.md`,
+    ]) {
+      assert.equal(as('housekeeping', write(path)), 0, path);
+      assert.equal(as('housekeeping', edit(path)), 0, path);
+    }
+    for (const path of [
+      'docs/briefs/sign-up.md',
+      'docs/briefs/progress.md',
+      'docs/briefs/sign-up/notes.md',
+      'docs/briefs/sign-up/agents/01-ux.txt',
+      'docs/briefs/sign-up/agents/nested/01-ux.md',
+      'docs/briefs/sign-up/agents/../../../apps/api/src/server.ts',
+      'docs/reviews/define/01-x.md',
+      'apps/web/src/main.tsx',
+    ]) {
+      assert.equal(as('housekeeping', write(path)), 2, path);
+    }
+    assert.equal(as('housekeeping', bash('echo x > docs/briefs/sign-up/progress.md')), 2);
+    const reason = check('housekeeping', write('README.md'), root, 'claude/feature');
+    assert.match(reason ?? '', /docs\/briefs\/<feature>\/progress\.md/);
   });
 });
 
@@ -606,6 +637,74 @@ describe('housekeeping guard: heredocs, merge and settings', () => {
   });
 });
 
+describe('Devin CLI settings', () => {
+  type Hook = { matcher?: string; hooks: { command: string }[] };
+  const read = (file: string) => JSON.parse(readFileSync(resolve(root, file), 'utf8'));
+  const claude = read('.claude/settings.json');
+  const devin = read('.devin/config.json');
+  const commands = (hooks: Record<string, Hook[]>, event: string) =>
+    (hooks[event] ?? []).flatMap((group) => group.hooks.map((h) => h.command));
+
+  it(".devin/config.json denies what .claude/settings.json does, in Devin's syntax", () => {
+    // Claude Code's Edit(…) is Devin's Write(…), and Devin's paths have no leading /.
+    const translated = (claude.permissions.deny as string[]).map((rule) =>
+      rule.replace(/^Edit\(/, 'Write(').replace(/\(\//, '('),
+    );
+    assert.deepEqual([...devin.permissions.deny].sort(), translated.sort());
+  });
+
+  it('runs the activity log on every Devin event, and the release gate on run_subagent', () => {
+    for (const event of [
+      'SessionStart',
+      'UserPromptSubmit',
+      'PreToolUse',
+      'PostToolUse',
+      'PermissionRequest',
+      'Stop',
+      'SessionEnd',
+    ]) {
+      assert.ok(
+        commands(devin.hooks, event).some((c) => c.includes('activity-log.mjs')),
+        `${event} logs activity`,
+      );
+    }
+    assert.ok(
+      commands(devin.hooks, 'UserPromptSubmit').some((c) => /release-gate\.mjs" mark$/.test(c)),
+    );
+    const gate = (devin.hooks.PreToolUse as Hook[]).find((g) =>
+      g.hooks.some((h) => h.command.includes('release-gate.mjs" check')),
+    );
+    assert.ok(gate?.matcher && new RegExp(gate.matcher).test('run_subagent'));
+    for (const event of Object.keys(devin.hooks))
+      for (const command of commands(devin.hooks, event))
+        assert.match(command, /^node "\$DEVIN_PROJECT_DIR\/\.claude\/hooks\//, command);
+  });
+
+  it(".claude/settings.json's hooks step aside under Devin, which reads them too", () => {
+    for (const event of Object.keys(claude.hooks)) {
+      for (const command of commands(claude.hooks, event)) {
+        assert.match(command, /^\[ -n "\$DEVIN_PROJECT_DIR" \] \|\| node /, command);
+        const shell = (env: Record<string, string>) =>
+          spawnSync('sh', ['-c', command.replace(/^(.*?\|\| )node /, '$1echo ran ')], {
+            env: { PATH: process.env.PATH ?? '', ...env },
+            encoding: 'utf8',
+          });
+        const underDevin = shell({ DEVIN_PROJECT_DIR: root });
+        assert.deepEqual(
+          [underDevin.status, underDevin.stdout],
+          [0, ''],
+          `${event} skipped under Devin`,
+        );
+        assert.match(
+          shell({ CLAUDE_PROJECT_DIR: root }).stdout,
+          /^ran /,
+          `${event} runs under Claude Code`,
+        );
+      }
+    }
+  });
+});
+
 describe('release-gate', () => {
   it('marks only a prompt you typed that starts with /release', () => {
     assert.equal(isReleasePrompt('/release 0.1.0'), true);
@@ -640,6 +739,31 @@ describe('release-gate', () => {
     mkdirSync(join(dir, '.claude', 'state'), { recursive: true });
     writeFileSync(join(dir, '.claude', 'state', 'release-requested'), '0\n');
     assert.equal(start('check', call), 2);
+  });
+
+  it("blocks Devin's run_subagent call for the release profile, in the project Devin names", () => {
+    const dir = mkdtempSync(join(tmpdir(), 'release-gate-devin-'));
+    const gate = resolve(root, '.claude/hooks/release-gate.mjs');
+    const env: Record<string, string | undefined> = { ...process.env, DEVIN_PROJECT_DIR: dir };
+    delete env.CLAUDE_PROJECT_DIR;
+    const start = (mode: string, input: object) =>
+      spawnSync(process.execPath, [gate, mode], {
+        input: JSON.stringify(input),
+        env,
+        cwd: tmpdir(),
+        encoding: 'utf8',
+      });
+    const call = { tool_name: 'run_subagent', tool_input: { profile: 'release', title: 'x' } };
+    const blocked = start('check', call);
+    assert.equal(blocked.status, 2);
+    assert.match(blocked.stderr, /release gate/);
+    assert.equal(
+      start('check', { tool_name: 'run_subagent', tool_input: { profile: 'qa' } }).status,
+      0,
+    );
+    assert.equal(start('mark', { prompt: '/release 0.1.0' }).status, 0);
+    assert.ok(existsSync(join(dir, '.claude', 'state', 'release-requested')));
+    assert.equal(start('check', call).status, 0);
   });
 });
 

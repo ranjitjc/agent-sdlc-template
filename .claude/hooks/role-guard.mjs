@@ -15,7 +15,8 @@
 // a path another agent owns. Housekeeping's shell is open for git and pull-request chores
 // except HOUSEKEEPING_BLOCKED (deleting, force-pushing, pushing to main, rewriting history,
 // merging a pull request, tags and other GitHub changes) and any shell write inside the
-// repository. Anything blocked exits with code 2, and the reason is shown to the agent.
+// repository; its Write and Edit reach only the Orchestrator's records in docs/briefs/.
+// Anything blocked exits with code 2, and the reason is shown to the agent.
 //
 // Like qa-guard.mjs, this is a guard against mistakes, not a security boundary: the
 // checks it allows run code with the user's permissions. Claude Code runs a project
@@ -178,6 +179,10 @@ export const ROLES = {
   },
   housekeeping: {
     write: [],
+    // The Orchestrator's records, saved word for word from its brief: one file per agent
+    // brief and the progress tracker for each feature, nothing else in docs/briefs/.
+    writeMatch: [/^docs\/briefs\/[a-z0-9][a-z0-9._-]*\/(agents\/[A-Za-z0-9][A-Za-z0-9._-]*\.md|progress\.md)$/],
+    writeLabel: 'docs/briefs/<feature>/agents/<NN>-<role>-<task>.md and docs/briefs/<feature>/progress.md',
     shell: 'housekeeping',
   },
 };
@@ -417,9 +422,10 @@ export function check(role, input, rootDir, branch) {
     }
     if (rules.write.some((entry) => matches(rel, entry))) return null;
     if ((rules.writeMatch ?? []).some((re) => re.test(rel))) return null;
-    if (!rules.write.length) return `the ${role} agent doesn't edit files. Report what needs to change instead.`;
+    const allowed = rules.writeLabel ?? rules.write.join(', ');
+    if (!allowed) return `the ${role} agent doesn't edit files. Report what needs to change instead.`;
     return (
-      `the ${role} agent can write only in ${rules.write.join(', ')}. ${rel} belongs to another agent: ` +
+      `the ${role} agent can write only in ${allowed}. ${rel} belongs to another agent: ` +
       'report what needs to change and who owns it instead.'
     );
   }

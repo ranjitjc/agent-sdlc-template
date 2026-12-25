@@ -179,6 +179,121 @@ describe('activity-log hook', () => {
   });
 });
 
+describe('activity-log hook under Devin CLI', () => {
+  // Payloads as Devin CLI sends them (captured from a real session): same events as Claude
+  // Code, but Devin's tool names, run_subagent instead of Agent, and no agent fields.
+  const devin = (input: Record<string, unknown>) =>
+    toRecord({ session_id: 's', prompt_id: 'p', ...input }, '/p', new Date(), 'devin');
+
+  it('writes to the project Devin names, and tags every line as from Devin', () => {
+    const dir = temp();
+    const env: Record<string, string | undefined> = { ...process.env, DEVIN_PROJECT_DIR: dir };
+    delete env.CLAUDE_PROJECT_DIR;
+    const result = spawnSync(process.execPath, [hook], {
+      input: JSON.stringify({
+        hook_event_name: 'PreToolUse',
+        session_id: 's',
+        tool_name: 'read',
+        tool_use_id: 't1',
+        tool_input: { file_path: join(dir, 'README.md') },
+      }),
+      env,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0);
+    const line = JSON.parse(readFileSync(join(dir, '.claude/logs/activity.jsonl'), 'utf8'));
+    assert.equal(line.host, 'devin');
+    assert.equal(line.kind, 'read');
+    assert.equal(line.summary, 'README.md');
+  });
+
+  it("knows Devin's tool names", () => {
+    const pre = (tool_name: string, tool_input: object) =>
+      devin({ hook_event_name: 'PreToolUse', tool_name, tool_input });
+    assert.equal(pre('exec', { command: 'pnpm test' })?.kind, 'run');
+    assert.equal(pre('exec', { command: 'TOKEN=abc123 pnpm x' })?.summary, 'TOKEN=*** pnpm x');
+    assert.deepEqual(
+      [pre('edit', { file_path: '/p/a.ts' })?.kind, pre('edit', { file_path: '/p/a.ts' })?.summary],
+      ['edit', 'a.ts'],
+    );
+    assert.equal(
+      pre('grep', { pattern: 'x', path: '/p/src', glob_pattern: '*.ts' })?.summary,
+      '"x" in src in *.ts',
+    );
+    assert.equal(pre('glob', { pattern: '**/*.md' })?.kind, 'read');
+    assert.equal(pre('webfetch', { url: 'https://a.com/b?k=v' })?.summary, 'https://a.com/b');
+    const todos = devin({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'todo_write',
+      tool_input: { todos: [{ content: 'Plan it', status: 'completed' }] },
+      tool_response: { success: true, output: 'ok', error: null },
+    });
+    assert.deepEqual(todos?.todos, [{ text: 'Plan it', status: 'completed' }]);
+  });
+
+  it('notes the profile a run_subagent call starts, never its task', () => {
+    const rec = devin({
+      hook_event_name: 'PreToolUse',
+      tool_name: 'run_subagent',
+      tool_use_id: 'toolu_1',
+      tool_input: { title: 'Map the flow', profile: 'ux', task: 'long brief', is_background: true },
+    });
+    assert.equal(rec?.kind, 'agent');
+    assert.equal(rec?.child, 'ux');
+    assert.equal(rec?.background, true);
+    assert.equal(rec?.summary, 'ux: Map the flow');
+    assert.ok(!JSON.stringify(rec).includes('long brief'));
+  });
+
+  it("reads the subagent's id, and how it finished, from run_subagent and read_subagent", () => {
+    const post = (tool_name: string, output: string, success = true) =>
+      devin({
+        hook_event_name: 'PostToolUse',
+        tool_name,
+        tool_use_id: 't',
+        tool_input: {},
+        tool_response: { success, output, error: success ? null : output },
+      });
+    const fg = post(
+      'run_subagent',
+      'Subagent agent_id=4c6c353d completed successfully:\n\nAll\ndone.',
+    );
+    assert.deepEqual(
+      [fg?.subId, fg?.finished, fg?.message, fg?.failed],
+      ['4c6c353d', true, 'All done.', undefined],
+    );
+    const bg = post(
+      'run_subagent',
+      'Background subagent started with agent_id=40feccd6. You can wait for this agent to finish using the read_subagent tool.',
+    );
+    assert.deepEqual([bg?.subId, bg?.finished], ['40feccd6', undefined]);
+    const read = post('read_subagent', 'Subagent 40feccd6 completed successfully:\n\n15');
+    assert.deepEqual([read?.subId, read?.finished, read?.message], ['40feccd6', true, '15']);
+    const failed = post('read_subagent', 'Subagent 40feccd6 failed: tool denied');
+    assert.deepEqual([failed?.finished, failed?.failed], [true, true]);
+    assert.equal(post('read_subagent', 'Subagent 40feccd6 is still running.')?.finished, undefined);
+  });
+
+  it('turns a failed tool call into a failure line, and a permission request into a prompt', () => {
+    const failed = devin({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'exec',
+      tool_input: { command: 'pnpm lint' },
+      tool_response: { success: false, output: '', error: 'exit 1\nlots of output' },
+    });
+    assert.deepEqual([failed?.event, failed?.error], ['PostToolUseFailure', 'exit 1']);
+    const ask = devin({
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'exec',
+      tool_input: { command: 'git push' },
+    });
+    assert.deepEqual(
+      [ask?.event, ask?.kind, ask?.message],
+      ['Notification', 'permission_prompt', 'needs your permission: git push'],
+    );
+  });
+});
+
 describe('dashboard model', () => {
   const start = Date.parse('2026-12-17T10:00:00Z');
   const demo = demoRecords(start) as Parameters<typeof buildState>[0];
@@ -273,6 +388,142 @@ describe('dashboard model', () => {
     );
     const old = buildState(records, [], { now: start + 6000, session: 'old' });
     assert.equal(old.agents.find((a) => a.name === 'ux')!.runs.length, 0);
+  });
+
+  it('gives each Devin subagent its own lane, from run_subagent and read_subagent', () => {
+    // The order Devin's hooks fire in a real session: a foreground subagent's calls (and its
+    // own Stop) come between the run_subagent call and its result; a background one returns
+    // at once and its result comes from read_subagent.
+    const t = (s: number) => new Date(start + s * 1000).toISOString();
+    const d = { session: 'dv', host: 'devin' };
+    const records = [
+      { ts: t(0), event: 'SessionStart', ...d },
+      { ts: t(1), event: 'UserPromptSubmit', ...d },
+      { ts: t(2), event: 'PreToolUse', tool: 'todo_write', kind: 'plan', callId: 'c0', ...d },
+      {
+        ts: t(3),
+        event: 'PreToolUse',
+        tool: 'run_subagent',
+        kind: 'agent',
+        callId: 'c1',
+        child: 'ux',
+        summary: 'ux: Map the flow',
+        ...d,
+      },
+      {
+        ts: t(4),
+        event: 'PostToolUse',
+        tool: 'todo_write',
+        kind: 'plan',
+        callId: 'c0',
+        todos: [{ text: 'Map it', status: 'in_progress' as const }],
+        ...d,
+      },
+      {
+        ts: t(5),
+        event: 'PreToolUse',
+        tool: 'edit',
+        kind: 'edit',
+        callId: 'r1',
+        summary: 'docs/ux/x.md',
+        ...d,
+      },
+      {
+        ts: t(6),
+        event: 'PostToolUse',
+        tool: 'edit',
+        kind: 'edit',
+        callId: 'r1',
+        summary: 'docs/ux/x.md',
+        ...d,
+      },
+      { ts: t(7), event: 'Stop', ...d },
+      {
+        ts: t(8),
+        event: 'PostToolUse',
+        tool: 'run_subagent',
+        kind: 'agent',
+        callId: 'c1',
+        subId: 'a1',
+        finished: true,
+        message: 'Mapped.',
+        ...d,
+      },
+      {
+        ts: t(9),
+        event: 'PreToolUse',
+        tool: 'run_subagent',
+        kind: 'agent',
+        callId: 'c2',
+        child: 'qa',
+        background: true,
+        summary: 'qa: Check it',
+        ...d,
+      },
+      {
+        ts: t(10),
+        event: 'PostToolUse',
+        tool: 'run_subagent',
+        kind: 'agent',
+        callId: 'c2',
+        subId: 'b1',
+        ...d,
+      },
+      {
+        ts: t(11),
+        event: 'PreToolUse',
+        tool: 'read_subagent',
+        kind: 'agent',
+        callId: 'c3',
+        summary: 'b1',
+        ...d,
+      },
+      {
+        ts: t(12),
+        event: 'PostToolUse',
+        tool: 'read_subagent',
+        kind: 'agent',
+        callId: 'c3',
+        subId: 'b1',
+        finished: true,
+        failed: true,
+        message: 'tool denied',
+        ...d,
+      },
+      { ts: t(13), event: 'Stop', ...d },
+    ];
+    const state = buildState(records, [], { now: start + 14_000 });
+    const lane = (name: string) => state.agents.find((a) => a.name === name)!;
+    assert.deepEqual(
+      state.agents
+        .filter((a) => a.runs.length)
+        .map((a) => a.name)
+        .sort(),
+      ['main', 'qa', 'ux'],
+    );
+    const ux = lane('ux');
+    assert.equal(ux.status, 'done');
+    assert.deepEqual(
+      [ux.calls, [...ux.files]],
+      [1, ['docs/ux/x.md']],
+      'the edit was the subagent’s',
+    );
+    assert.deepEqual(
+      [ux.runs[0]!.parent, ux.runs[0]!.task, ux.runs[0]!.message, ux.runs[0]!.end],
+      ['main', 'ux: Map the flow', 'Mapped.', start + 8000],
+    );
+    const qa = lane('qa');
+    assert.deepEqual(
+      [qa.status, qa.runs[0]!.error, qa.runs[0]!.end],
+      ['error', 'tool denied', start + 12_000],
+    );
+    assert.equal(lane('main').calls, 4, 'todo_write, both run_subagent calls and read_subagent');
+    assert.deepEqual(state.plan, [{ text: 'Map it', status: 'in_progress' }]);
+    assert.deepEqual(
+      state.links.map((l) => `${l.type} ${l.from}>${l.to} ${(l.t1 - start) / 1000}`),
+      ['spawn main>ux 3', 'return ux>main 8', 'spawn main>qa 9', 'return qa>main 12'],
+    );
+    assert.equal(state.running, false);
   });
 
   it('parses the log, skipping partial lines, and formats times and tokens', () => {
@@ -401,6 +652,7 @@ describe('dashboard server', () => {
       );
       await readUntil('event: append');
       await readUntil('Stop');
+      await reader.cancel();
       controller.abort();
     } finally {
       server.closeAllConnections();
