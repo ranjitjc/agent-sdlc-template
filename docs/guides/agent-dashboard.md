@@ -73,4 +73,5 @@ It never keeps: your requests, an agent's brief, file contents, tool output or e
 
 - The dashboard shows what the hooks report. A step that runs no tool (an agent thinking) shows as the agent running with no new tick.
 - An agent that's still running when Claude Code is closed shows as _stopped_ once the session-end event arrives; if Claude Code is killed, it shows _no activity for …_ instead.
+- Under Devin CLI, a subagent started in the background (`run_subagent` with `is_background: true`) shows as done only after its caller calls `read_subagent` for it. Devin's hooks have no subagent-finished event, and its completion notification isn't seen by any hook. The Orchestrator's Devin profile (`.devin/agents/orchestrator.md`) does this for every background run. If an agent still shows as running after its work is in, ask the caller to call `read_subagent` with that subagent's id.
 - It's a local developer tool, not part of the product, so it has its own small theme instead of the product's design-system tokens. Its chart colours were chosen to stay apart for colour-blind readers, and every colour also has a label, a shape or a legend.
