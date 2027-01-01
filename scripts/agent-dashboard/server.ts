@@ -132,17 +132,28 @@ export function createDashboardServer(options: {
   logFile: string;
   agentsDir?: string;
   pollMs?: number;
+  demo?: boolean;
 }) {
-  const clients = new Set<ServerResponse>();
+  const clients = new Map<ServerResponse, () => void>();
+  let demoTimer: ReturnType<typeof startDemo> | undefined;
+
+  const replayDemo = () => {
+    clearInterval(demoTimer);
+    writeFileSync(options.logFile, '');
+    // Reset each cursor explicitly: a replay may grow past its old size between polls.
+    for (const reset of clients.values()) reset();
+    demoTimer = startDemo(options.logFile);
+  };
 
   const stream = (req: IncomingMessage, res: ServerResponse) => {
+    if (options.demo && !demoTimer) replayDemo();
     res.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-store',
       connection: 'keep-alive',
     });
     // Each client follows the file on its own, so it gets the whole log first.
-    const tail = follow(options.logFile);
+    let tail = follow(options.logFile);
     const push = (initial: boolean) => {
       const { lines, reset } = tail.read();
       if (initial || reset) {
@@ -154,7 +165,10 @@ export function createDashboardServer(options: {
     push(true);
     const timer = setInterval(() => push(false), options.pollMs ?? 500);
     const ping = setInterval(() => res.write(': ping\n\n'), 15000);
-    clients.add(res);
+    clients.set(res, () => {
+      tail = follow(options.logFile);
+      push(true);
+    });
     req.on('close', () => {
       clearInterval(timer);
       clearInterval(ping);
@@ -163,8 +177,16 @@ export function createDashboardServer(options: {
   };
 
   const server = createServer((req, res) => {
-    if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Method not allowed');
     const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+    if (options.demo && path === '/api/demo/replay' && req.method === 'POST') {
+      // A custom header prevents cross-origin browser forms from restarting the demo.
+      if (req.headers['x-dashboard-demo'] !== 'replay') {
+        return send(res, 403, 'text/plain', 'Replay requires the dashboard request header');
+      }
+      replayDemo();
+      return send(res, 204, 'text/plain', '');
+    }
+    if (req.method !== 'GET') return send(res, 405, 'text/plain', 'Method not allowed');
     if (path === '/api/agents') {
       return send(res, 200, 'application/json', JSON.stringify(readAgents(options.agentsDir)));
     }
@@ -173,12 +195,20 @@ export function createDashboardServer(options: {
     if (!entry) return send(res, 404, 'text/plain', 'Not found');
     if (entry[0] === 'index.html') {
       const page = readFileSync(join(publicDir, entry[0]), 'utf8');
-      return send(res, 200, entry[1], page.replaceAll('{{project}}', escapeHtml(projectName())));
+      return send(
+        res,
+        200,
+        entry[1],
+        page
+          .replaceAll('{{project}}', escapeHtml(projectName()))
+          .replaceAll('{{demo}}', String(Boolean(options.demo))),
+      );
     }
     return send(res, 200, entry[1], readFileSync(join(publicDir, entry[0])));
   });
   server.on('close', () => {
-    for (const res of clients) res.end();
+    clearInterval(demoTimer);
+    for (const res of clients.keys()) res.end();
   });
   return server;
 }
@@ -195,13 +225,15 @@ function main() {
   if (demo) {
     logFile = join(tmpdir(), 'agent-dashboard-demo.jsonl');
     mkdirSync(dirname(logFile), { recursive: true });
-    writeFileSync(logFile, '');
-    startDemo(logFile);
   }
-  const server = createDashboardServer({ logFile });
+  const server = createDashboardServer({ logFile, demo });
   server.listen(port, '127.0.0.1', () => {
     console.log(`Agent dashboard: http://localhost:${port}`);
-    console.log(demo ? 'Replaying a made-up run (--demo).' : `Reading ${logFile}`);
+    console.log(
+      demo
+        ? 'Demo starts when you open the page; use Replay demo to restart.'
+        : `Reading ${logFile}`,
+    );
     if (!demo && !existsSync(logFile)) {
       console.log('No activity yet: the log starts with the next agent session in this repo.');
     }

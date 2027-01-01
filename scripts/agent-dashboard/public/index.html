@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
-  <body>
+  <body data-demo="{{demo}}">
     <header class="top">
       <div class="crumbs">
         <strong>{{project}}</strong>
@@ -16,6 +16,7 @@
           <span class="visually-hidden">Session</span>
           <select id="session"></select>
         </label>
+        <button id="demo-replay" class="demo-replay" type="button" hidden>Replay demo</button>
       </div>
       <div class="top-stats" id="top-stats" aria-live="polite"></div>
     </header>
