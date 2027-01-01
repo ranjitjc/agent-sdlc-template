@@ -34,6 +34,8 @@ export const AGENT_PHASE = {
 
 /** A running agent with no new log line for this long is shown as quiet. */
 export const QUIET_MS = 5 * 60 * 1000;
+/** Without recent events, freeze the display at the last recorded activity. */
+export const LIVE_MS = 10 * 60 * 1000;
 /** How long after an Agent tool call its subagent may start and still count as its child. */
 const SPAWN_WINDOW_MS = 2 * 60 * 1000;
 
@@ -423,7 +425,11 @@ export function buildState(records, defs = [], options = {}) {
       x.name.localeCompare(y.name),
   );
   const active = list.filter((a) => a.runs.length > 0);
-  const running = active.some((a) => a.runs.some((run) => !run.end));
+  const lastEvent = events.at(-1)?.t;
+  const running =
+    lastEvent !== undefined &&
+    now - lastEvent < LIVE_MS &&
+    active.some((a) => a.runs.some((run) => !run.end));
 
   // The plan: the newest todo list kept by the main session, or by any agent if it has none.
   const main = active.filter((a) => a.log.some((r) => !r.agentId));

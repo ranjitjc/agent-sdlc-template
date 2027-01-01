@@ -25,11 +25,26 @@
 
 The page updates as the agents work. There's nothing to refresh.
 
-To see the page before any agent has run, replay a made-up run (a small "password reset" feature going through every phase, about two minutes long):
+To see the page before any agent has run, replay a made-up run (a small "password reset" feature going from Define through Verify, about two minutes long):
 
 ```sh
 pnpm agents:dashboard --demo
 ```
+
+The demo follows the order in [How the agents work together](how-the-agents-work.md) and pauses at the checkpoints in [Checkpoints, milestones and guards](checkpoints.md):
+
+1. **Plan** (checkpoint 1): the Orchestrator plans 13 steps.
+2. **Define** (checkpoint 2): Requirements, then QA checks the requirements.
+3. **Design** (checkpoint 3): UX → Design Systems → UI → Design Systems reviews the screens → QA checks the designs. Alongside this, the Architect writes the ADR and milestones, and the Code Reviewer checks them.
+4. **M1** (checkpoint 4): Backend Build, then the Code Reviewer.
+5. **M2**: Frontend Build and Test Author side by side, then Housekeeping merges Test Author's worktree.
+6. **Verify**: the Code Reviewer, then QA. QA's fix goes to Frontend Build, then back through the Code Reviewer and QA.
+
+Release and Operate are left out, because only you start a release with `/release`.
+
+Playback starts when the first viewer opens the page. Use **Replay demo** in the top bar
+to restart it, including after it finishes. Replay resets the demo for every
+connected viewer; it never changes the real activity log.
 
 ## What the page shows
 
@@ -72,5 +87,6 @@ It never keeps: your requests, an agent's brief, file contents, tool output or e
 ## Limits
 
 - The dashboard shows what the hooks report. A step that runs no tool (an agent thinking) shows as the agent running with no new tick.
-- An agent that's still running when Claude Code is closed shows as _stopped_ once the session-end event arrives; if Claude Code is killed, it shows _no activity for …_ instead.
+- An agent that's still running when Claude Code is closed shows as _stopped_ once the session-end event arrives; if Claude Code is killed, it shows _no activity for …_ instead. After 10 minutes without a recorded event, the session's timeline and run durations freeze at its last activity, even if no finish event was recorded. New activity resumes the live clock.
+- Under Devin CLI, a subagent started in the background (`run_subagent` with `is_background: true`) shows as done only after its caller calls `read_subagent` for it. Devin's hooks have no subagent-finished event, and its completion notification isn't seen by any hook. The Orchestrator's Devin profile (`.devin/agents/orchestrator.md`) does this for every background run. If an agent still shows as running after its work is in, ask the caller to call `read_subagent` with that subagent's id.
 - It's a local developer tool, not part of the product, so it has its own small theme instead of the product's design-system tokens. Its chart colours were chosen to stay apart for colour-blind readers, and every colour also has a label, a shape or a legend.

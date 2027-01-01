@@ -304,29 +304,100 @@ describe('dashboard model', () => {
     assert.equal(state.running, false);
     const qa = state.agents.find((a) => a.name === 'qa')!;
     assert.equal(qa.status, 'done');
-    assert.equal(qa.calls, 5);
+    assert.equal(qa.runs.length, 4, 'requirements, designs, verdict, re-check');
+    assert.equal(qa.calls, 13);
     assert.equal(qa.failed, 1);
-    assert.equal(qa.files.size, 2);
-    assert.equal(qa.tokens, 690_000);
-    const ui = state.agents.find((a) => a.name === 'ui')!;
-    assert.equal(ui.runs.length, 2, 'ui ran twice: the screens, then the QA fix');
-    assert.equal(ui.runs[1]!.parent, 'orchestrator');
+    assert.equal(qa.files.size, 5);
+    assert.equal(qa.tokens, 1_470_000);
+    const frontend = state.agents.find((a) => a.name === 'frontend-build')!;
+    assert.equal(frontend.runs.length, 2, 'the M2 screens, then the QA fix');
+    assert.equal(frontend.runs[1]!.parent, 'orchestrator');
     assert.equal(state.agents.find((a) => a.name === 'operations')!.status, 'idle');
-    assert.deepEqual(state.progress, { done: 10, total: 10, of: 'steps' });
+    assert.deepEqual(state.progress, { done: 13, total: 13, of: 'steps' });
     assert.equal(state.planner, 'orchestrator');
+  });
+
+  it('runs the specialists in the documented order, pausing at your checkpoints', () => {
+    const at = (event: string, id: string) => {
+      const record = demo.find((r) => r.event === event && r.agentId === `demo-${id}`);
+      assert.ok(record, `${event} for ${id}`);
+      return Date.parse(record.ts);
+    };
+    const before = (first: string, then: string) =>
+      assert.ok(at('SubagentStop', first) <= at('SubagentStart', then), `${first} before ${then}`);
+    const overlap = (a: string, b: string) =>
+      assert.ok(
+        at('SubagentStart', a) < at('SubagentStop', b) &&
+          at('SubagentStart', b) < at('SubagentStop', a),
+        `${a} alongside ${b}`,
+      );
+    const flow: [string, string][] = [
+      ['requirements', 'qa-requirements'],
+      ['qa-requirements', 'ux'],
+      ['qa-requirements', 'architect'],
+      ['architect', 'code-reviewer-adr'],
+      ['ux', 'design-systems-spec'],
+      ['design-systems-spec', 'ui'],
+      ['ui', 'design-systems-review'],
+      ['design-systems-review', 'qa-designs'],
+      ['code-reviewer-adr', 'backend-build'],
+      ['qa-designs', 'backend-build'],
+      ['backend-build', 'code-reviewer-m1'],
+      ['code-reviewer-m1', 'frontend-build'],
+      ['code-reviewer-m1', 'test-author'],
+      ['frontend-build', 'housekeeping-merge'],
+      ['test-author', 'housekeeping-merge'],
+      ['housekeeping-merge', 'code-reviewer-code'],
+      ['code-reviewer-code', 'qa-verdict'],
+      ['qa-verdict', 'frontend-build-fix'],
+      ['frontend-build-fix', 'code-reviewer-fix'],
+      ['code-reviewer-fix', 'qa-recheck'],
+    ];
+    for (const [first, then] of flow) before(first, then);
+    overlap('ux', 'architect');
+    overlap('frontend-build', 'test-author');
+
+    const mainStops = demo
+      .filter((r) => r.event === 'Stop' && !r.agentId)
+      .map((r) => Date.parse(r.ts));
+    const prompts = demo
+      .filter((r) => r.event === 'UserPromptSubmit' && !r.agentId)
+      .map((r) => Date.parse(r.ts));
+    const checkpoint = (after: string[], next: string) => {
+      const ready = Math.max(...after.map((id) => at('SubagentStop', id)));
+      const start = at('SubagentStart', next);
+      const stop = mainStops.find((t) => t >= ready && t < start);
+      assert.ok(stop, `checkpoint before ${next}`);
+      assert.ok(
+        prompts.some((t) => t > stop && t < start),
+        `your answer before ${next}`,
+      );
+    };
+    checkpoint(['qa-requirements'], 'ux');
+    checkpoint(['code-reviewer-adr', 'qa-designs'], 'backend-build');
+    checkpoint(['code-reviewer-m1'], 'frontend-build');
+    const runs = demo
+      .filter((r) => r.event === 'SubagentStart')
+      .map((r) => [Date.parse(r.ts), at('SubagentStop', String(r.agentId).slice(5))] as const);
+    for (const stop of mainStops) {
+      assert.ok(
+        !runs.some(([s, e]) => s < stop && e > stop),
+        'no subagent runs through a checkpoint',
+      );
+    }
   });
 
   it('links each agent to the agent that started it, and back', () => {
     const state = buildState(demo, [], { now: end });
     const spawns = state.links.filter((l) => l.type === 'spawn');
     const returns = state.links.filter((l) => l.type === 'return');
-    assert.equal(spawns.length, 11);
-    assert.equal(returns.length, 11);
+    assert.equal(spawns.length, 19);
+    assert.equal(returns.length, 19);
     assert.ok(spawns.every((l) => l.from === 'orchestrator' && l.t1 >= l.t0));
   });
 
   it('shows agents running, side by side, part way through', () => {
-    const now = start + 750 * 1000; // backend-build and test-author both at work
+    const now = start + 1600 * 1000; // frontend-build and test-author both at work on M2
     const state = buildState(
       demo.filter((r) => Date.parse(r.ts) <= now),
       [],
@@ -337,10 +408,10 @@ describe('dashboard model', () => {
       .filter((a) => a.status === 'running')
       .map((a) => a.name)
       .sort();
-    assert.deepEqual(running, ['backend-build', 'orchestrator', 'test-author']);
+    assert.deepEqual(running, ['frontend-build', 'orchestrator', 'test-author']);
     assert.ok(state.progress.done > 0 && state.progress.done < state.progress.total);
     const rows = activityAt(state, now);
-    assert.ok(rows.find((r) => r.agent === 'backend-build')?.active);
+    assert.ok(rows.find((r) => r.agent === 'frontend-build')?.active);
     assert.equal(rows.find((r) => r.agent === 'requirements')?.active, false);
   });
 
@@ -388,6 +459,46 @@ describe('dashboard model', () => {
     );
     const old = buildState(records, [], { now: start + 6000, session: 'old' });
     assert.equal(old.agents.find((a) => a.name === 'ux')!.runs.length, 0);
+  });
+
+  it('freezes historical sessions without a finish event, even while another session is live', () => {
+    const last = start + 60_000;
+    const now = start + 2 * 86_400_000;
+    const history = [
+      { ts: new Date(start).toISOString(), event: 'UserPromptSubmit', session: 'old' },
+      { ts: new Date(last).toISOString(), event: 'PreToolUse', session: 'old', tool: 'Read' },
+    ];
+    const records = [
+      ...history,
+      { ts: new Date(now).toISOString(), event: 'UserPromptSubmit', session: 'current' },
+    ];
+    for (const input of [history, records]) {
+      for (const clock of [now, now + 5000]) {
+        const state = buildState(input, [], { now: clock, session: 'old' });
+        assert.equal(state.end, last);
+        assert.equal(state.running, false);
+        assert.equal(state.agents[0]!.status, 'quiet');
+        assert.equal(state.agents[0]!.runs[0]!.end, undefined, 'do not invent a finish event');
+      }
+    }
+    const current = buildState(records, [], { now: now + 5000, session: 'current' });
+    assert.equal(current.running, true);
+    assert.equal(current.end, now + 5000);
+  });
+
+  it('freezes at the live window boundary and resumes when new activity arrives', () => {
+    const records = [
+      { ts: new Date(start).toISOString(), event: 'UserPromptSubmit', session: 's' },
+    ];
+    const now = start + 10 * 60_000;
+    assert.equal(buildState(records, [], { now: now - 1 }).end, now - 1);
+    const frozen = buildState(records, [], { now });
+    assert.equal(frozen.running, false);
+    assert.equal(frozen.end, start);
+    records.push({ ts: new Date(now).toISOString(), event: 'PostToolUse', session: 's' });
+    const resumed = buildState(records, [], { now: now + 1000 });
+    assert.equal(resumed.running, true);
+    assert.equal(resumed.end, now + 1000);
   });
 
   it('gives each Devin subagent its own lane, from run_subagent and read_subagent', () => {
@@ -599,6 +710,72 @@ describe('dashboard server', () => {
     assert.deepEqual(tail.read(), { lines: ['new'], reset: true });
   });
 
+  it('starts on first viewer and replays for all viewers', async () => {
+    const logFile = join(temp(), 'demo.jsonl');
+    writeFileSync(logFile, 'previous demo\n');
+    const server = createDashboardServer({ logFile, demo: true, pollMs: 20 });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const readers: ReadableStreamDefaultReader<Uint8Array>[] = [];
+    const connect = async () => {
+      const res = await fetch(`${base}/api/stream`, { signal: AbortSignal.timeout(8000) });
+      const reader = res.body!.getReader();
+      readers.push(reader);
+      let pending = '';
+      const decoder = new TextDecoder();
+      return async (needle: string) => {
+        while (!pending.includes(needle)) {
+          const result = await reader.read();
+          assert.equal(result.done, false, `Stream ended before ${needle}`);
+          pending += decoder.decode(result.value);
+        }
+        pending = pending.slice(pending.indexOf(needle) + needle.length);
+      };
+    };
+    try {
+      const html = await (await fetch(base)).text();
+      assert.ok(html.includes('data-demo="true"'));
+      await new Promise((done) => setTimeout(done, 250));
+      assert.equal(readFileSync(logFile, 'utf8'), 'previous demo\n', 'no playback before a viewer');
+
+      const first = await connect();
+      await first('SessionStart');
+      const started = parseLog(readFileSync(logFile, 'utf8'))[0]!.ts;
+      const second = await connect();
+      await second('SessionStart');
+      assert.equal(
+        parseLog(readFileSync(logFile, 'utf8'))[0]!.ts,
+        started,
+        'joining does not restart',
+      );
+      assert.equal((await fetch(`${base}/api/demo/replay`, { method: 'POST' })).status, 403);
+      assert.equal(
+        (
+          await fetch(`${base}/api/demo/replay`, {
+            method: 'POST',
+            headers: { 'x-dashboard-demo': 'replay' },
+          })
+        ).status,
+        204,
+      );
+      await first('event: reset\ndata: []');
+      await second('event: reset\ndata: []');
+      await first('SessionStart');
+      await second('SessionStart');
+      const restarted = parseLog(readFileSync(logFile, 'utf8'));
+      assert.ok(Date.parse(restarted[0]!.ts) > Date.parse(started));
+      assert.equal(restarted.filter((r) => r.event === 'SessionStart').length, 1);
+      assert.ok(!readFileSync(logFile, 'utf8').includes('previous demo'));
+    } finally {
+      await Promise.all(readers.map((reader) => reader.cancel()));
+      server.closeAllConnections();
+      await new Promise((done) => server.close(done));
+    }
+    const stopped = readFileSync(logFile, 'utf8');
+    await new Promise((done) => setTimeout(done, 250));
+    assert.equal(readFileSync(logFile, 'utf8'), stopped, 'closing stops the demo timer');
+  });
+
   it('serves the page, the agents and the stream on localhost, and nothing else', async () => {
     const dir = temp();
     mkdirSync(join(dir, 'agents'));
@@ -620,6 +797,7 @@ describe('dashboard server', () => {
       const html = await page.text();
       assert.ok(html.includes(`<title>Agents · ${projectName()}</title>`));
       assert.ok(!html.includes('{{project}}'));
+      assert.ok(html.includes('data-demo="false"'));
       assert.equal(
         (await fetch(`${base}/model.js`)).headers.get('content-type'),
         'text/javascript; charset=utf-8',
@@ -627,6 +805,15 @@ describe('dashboard server', () => {
       assert.equal((await fetch(`${base}/../package.json`)).status, 404);
       assert.equal((await fetch(`${base}/server.ts`)).status, 404);
       assert.equal((await fetch(`${base}/`, { method: 'POST' })).status, 405);
+      assert.equal(
+        (
+          await fetch(`${base}/api/demo/replay`, {
+            method: 'POST',
+            headers: { 'x-dashboard-demo': 'replay' },
+          })
+        ).status,
+        405,
+      );
       assert.deepEqual(await (await fetch(`${base}/api/agents`)).json(), [
         {
           name: 'ux',

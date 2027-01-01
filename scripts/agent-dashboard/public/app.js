@@ -9,6 +9,7 @@ import {
   clock,
   DEFAULT_PX_PER_MS,
   describe,
+  LIVE_MS,
   parseLog,
   sessionsOf,
   tickStep,
@@ -114,13 +115,14 @@ function activeMs(/** @type {Agent} */ a, /** @type {number} */ now) {
 /* ---------- top bar and navigation ---------- */
 
 let sessionKey = '';
-function renderSessions() {
+function renderSessions(/** @type {number} */ now) {
   const sessions = sessionsOf(records);
-  const key = sessions.map((x) => `${x.id}:${x.ended}`).join('|');
+  const isLive = (/** @type {(typeof sessions)[number]} */ s) => !s.ended && now - s.last < LIVE_MS;
+  const key = sessions.map((s) => `${s.id}:${isLive(s)}`).join('|');
   if (key === sessionKey) return;
   sessionKey = key;
   const options = sessions.map((s) => {
-    const live = !s.ended && Date.now() - s.last < 10 * 60 * 1000;
+    const live = isLive(s);
     const day = new Date(s.start).toLocaleDateString([], { month: 'short', day: 'numeric' });
     return `<option value="${esc(s.id)}">${esc(`${day} ${timeOf(s.start)} · ${s.agent}${live ? ' · live' : ''}`)}</option>`;
   });
@@ -224,19 +226,19 @@ function renderOverview(/** @type {State} */ s, /** @type {number} */ now) {
 
   // The timeline is redrawn when the log changes, and every few seconds while agents run.
   if (dirty || (s.running && now - lastTimeline > 3000) || lastTimeline === 0) {
-    renderTimeline(s, now);
+    renderTimeline(s);
     lastTimeline = now;
   }
 
   const idle = s.agents.filter((a) => a.runs.length === 0);
   $('cards').innerHTML =
-    `<div class="cards">${active.map((a) => card(a, now)).join('')}</div>` +
+    `<div class="cards">${active.map((a) => card(a, now, s.end)).join('')}</div>` +
     (idle.length
       ? `<p class="idle-list">Not used in this session: ${idle.map((a) => `<a href="#/agent/${encodeURIComponent(a.name)}">${esc(a.name)}</a>`).join(', ')}</p>`
       : '');
 }
 
-function card(/** @type {Agent} */ a, /** @type {number} */ now) {
+function card(/** @type {Agent} */ a, /** @type {number} */ now, /** @type {number} */ end) {
   const run = a.runs.at(-1);
   const open = run && !run.end;
   const task = run?.task?.replace(/^[^:]+:\s*/, '') ?? a.description ?? '';
@@ -253,7 +255,7 @@ function card(/** @type {Agent} */ a, /** @type {number} */ now) {
       <span><b>${a.calls}</b><span>tool calls</span></span>
       <span><b>${a.failed}</b><span>failed</span></span>
       <span><b>${a.files.size}</b><span>files</span></span>
-      <span><b>${clock(activeMs(a, now))}</b><span>${a.runs.length} run${a.runs.length === 1 ? '' : 's'}</span></span>
+      <span><b>${clock(activeMs(a, end))}</b><span>${a.runs.length} run${a.runs.length === 1 ? '' : 's'}</span></span>
     </span>
     <span class="now">› ${esc(latest)}</span>
   </button>`;
@@ -287,7 +289,7 @@ function zoom(
 
 function redrawTimeline() {
   if (!state) return;
-  renderTimeline(state, Date.now());
+  renderTimeline(state);
   lastTimeline = Date.now();
 }
 
@@ -363,7 +365,7 @@ function bindTimeline(/** @type {HTMLElement} */ box) {
   );
 }
 
-function renderTimeline(/** @type {State} */ s, /** @type {number} */ now) {
+function renderTimeline(/** @type {State} */ s) {
   const box = $('timeline');
   const lanes = s.agents.filter((a) => a.runs.length > 0);
   const controls = ['tl-in', 'tl-out', 'tl-reset', 'tl-fit', 'tl-latest'];
@@ -418,8 +420,8 @@ function renderTimeline(/** @type {State} */ s, /** @type {number} */ now) {
     for (const run of a.runs) {
       const x0 = x(run.start);
       const x1 = Math.max(x(run.end ?? s.end), x0 + 3);
-      svg += `<rect class="run ${run.status}" x="${x0}" y="${yy - 7}" width="${x1 - x0}" height="14" rx="4"><title>${esc(`${run.task ?? a.name} · ${run.status} · ${clock((run.end ?? now) - run.start)}`)}</title></rect>`;
-      if (!run.end) svg += `<circle class="end-dot" cx="${x1}" cy="${yy}" r="4"/>`;
+      svg += `<rect class="run ${run.status}" x="${x0}" y="${yy - 7}" width="${x1 - x0}" height="14" rx="4"><title>${esc(`${run.task ?? a.name} · ${run.status} · ${clock((run.end ?? s.end) - run.start)}`)}</title></rect>`;
+      if (!run.end && s.running) svg += `<circle class="end-dot" cx="${x1}" cy="${yy}" r="4"/>`;
     }
     for (const m of a.marks) {
       const xm = x(m.t);
@@ -545,7 +547,7 @@ function renderAgent(/** @type {State} */ s, /** @type {Agent} */ a, /** @type {
       <span><b>${a.failed}</b><span>failed</span></span>
       <span><b>${a.files.size}</b><span>files changed</span></span>
       <span><b>${tokens(a.tokens)}</b><span>tokens</span></span>
-      <span><b>${clock(activeMs(a, now))}</b><span>time active</span></span>
+      <span><b>${clock(activeMs(a, s.end))}</b><span>time active</span></span>
       <span><b>${p === null ? '…' : `${Math.round(p * 100)}%`}</b><span>${a.todos ? 'of its plan' : 'progress'}</span></span>
     </div>
     ${run && !run.end && a.current ? `<p class="muted" style="margin-top:12px">› now: ${esc(describe(a.current))}</p>` : ''}
@@ -570,7 +572,7 @@ function renderAgent(/** @type {State} */ s, /** @type {Agent} */ a, /** @type {
         .map(
           (
             r,
-          ) => `<li><span class="muted">${timeOf(r.start)}<br/>${clock((r.end ?? now) - r.start)}</span>
+          ) => `<li><span class="muted">${timeOf(r.start)}<br/>${clock((r.end ?? s.end) - r.start)}</span>
             <span>${esc(r.task?.replace(/^[^:]+:\s*/, '') ?? (r.id.startsWith('turn-') ? 'a turn of the main session' : 'run'))}
               ${r.parent ? `<span class="muted"> · started by ${esc(r.parent)}</span>` : ''}
               ${r.message || r.error ? `<div class="msg">› ${esc(r.message ?? r.error)}</div>` : ''}</span>
@@ -653,11 +655,13 @@ function openAgent(/** @type {string} */ name) {
 
 function render() {
   const now = Date.now();
-  if (dirty) renderSessions();
+  renderSessions(now);
+  const wasRunning = state?.running;
   state = buildState(records, defs, {
     now,
     session: chosenSession ?? (sessionSelect.value || undefined),
   });
+  if (state.running !== wasRunning) dirty = true;
   shown = route();
   renderTop(state);
   renderNav(state, now);
@@ -699,6 +703,30 @@ sessionSelect.addEventListener('change', () => {
   dirty = true;
   main.innerHTML = '';
   render();
+});
+
+const replay = /** @type {HTMLButtonElement} */ ($('demo-replay'));
+replay.hidden = document.body.dataset.demo !== 'true';
+replay.addEventListener('click', async () => {
+  replay.disabled = true;
+  try {
+    const response = await fetch('/api/demo/replay', {
+      method: 'POST',
+      headers: { 'x-dashboard-demo': 'replay' },
+    });
+    if (!response.ok) throw new Error('Replay failed');
+    chosenSession = undefined;
+    sessionKey = '';
+    Object.assign(view, { scale: DEFAULT_PX_PER_MS, follow: true, left: 0, top: 0 });
+    location.hash = '#/';
+    main.innerHTML = '';
+    dirty = true;
+    replay.textContent = 'Replay demo';
+  } catch {
+    replay.textContent = 'Replay failed — retry';
+  } finally {
+    replay.disabled = false;
+  }
 });
 
 async function start() {
